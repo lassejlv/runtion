@@ -43,8 +43,15 @@ pub fn save_items(token: &str, items: &[Item], name: &Option<String>) {
 }
 
 fn doc_file(token: &str, id: &str) -> Option<PathBuf> {
-    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-    Some(workspace_dir(token)?.join("pages").join(format!("{safe}.json")))
+    let safe: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    Some(
+        workspace_dir(token)?
+            .join("pages")
+            .join(format!("{safe}.json")),
+    )
 }
 
 pub fn load_doc(token: &str, id: &str) -> Option<Doc> {

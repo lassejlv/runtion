@@ -11,34 +11,112 @@ use crate::notion::{Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent};
 
 pub enum Job {
     Sync,
-    Open { seq: u64, id: String, kind: Kind },
-    Check { block: String, checked: bool },
-    Edit { block: String, kind: &'static str, text: String },
-    Append { page: String, new: NewBlock, after: Option<String>, temp: String },
-    Replace { page: String, old: String, new: NewBlock, temp: String },
-    Delete { block: String },
-    CreatePage { parent: Parent, title_prop: String, title: String, temp: String },
-    Rename { id: String, kind: Kind, title_prop: String, title: String },
-    Trash { id: String, kind: Kind },
-    Comments { page: String },
-    AddComment { page: String, text: String, temp: String },
-    Image { url: String },
+    Open {
+        seq: u64,
+        id: String,
+        kind: Kind,
+    },
+    Check {
+        block: String,
+        checked: bool,
+    },
+    Edit {
+        block: String,
+        kind: &'static str,
+        text: String,
+    },
+    Append {
+        page: String,
+        new: NewBlock,
+        after: Option<String>,
+        temp: String,
+    },
+    Replace {
+        page: String,
+        old: String,
+        new: NewBlock,
+        temp: String,
+    },
+    Delete {
+        block: String,
+    },
+    CreatePage {
+        parent: Parent,
+        title_prop: String,
+        title: String,
+        temp: String,
+    },
+    Rename {
+        id: String,
+        kind: Kind,
+        title_prop: String,
+        title: String,
+    },
+    Trash {
+        id: String,
+        kind: Kind,
+    },
+    Comments {
+        page: String,
+    },
+    AddComment {
+        page: String,
+        text: String,
+        temp: String,
+    },
+    Image {
+        url: String,
+    },
 }
 
 pub enum Done {
     /// The last copy on disk, before the network answers.
-    Cached { items: Vec<Item>, name: Option<String> },
-    CachedDoc { doc: Doc },
-    Synced { items: Vec<Item>, name: Option<String> },
+    Cached {
+        items: Vec<Item>,
+        name: Option<String>,
+    },
+    CachedDoc {
+        doc: Doc,
+    },
+    Synced {
+        items: Vec<Item>,
+        name: Option<String>,
+    },
     SyncFailed(String),
-    Opened { seq: u64, doc: Doc },
-    OpenFailed { seq: u64, error: String },
-    Placed { page: String, temp: String, block: Block },
-    Created { temp: String, item: Item },
-    CreateFailed { temp: String, error: String },
-    Comments { page: String, comments: Result<Vec<Comment>, String> },
-    Commented { page: String, temp: String, comment: Result<Comment, String> },
-    Image { url: String, bytes: Result<Vec<u8>, String> },
+    Opened {
+        seq: u64,
+        doc: Doc,
+    },
+    OpenFailed {
+        seq: u64,
+        error: String,
+    },
+    Placed {
+        page: String,
+        temp: String,
+        block: Block,
+    },
+    Created {
+        temp: String,
+        item: Item,
+    },
+    CreateFailed {
+        temp: String,
+        error: String,
+    },
+    Comments {
+        page: String,
+        comments: Result<Vec<Comment>, String>,
+    },
+    Commented {
+        page: String,
+        temp: String,
+        comment: Result<Comment, String>,
+    },
+    Image {
+        url: String,
+        bytes: Result<Vec<u8>, String>,
+    },
     WriteFailed(String),
 }
 
@@ -54,29 +132,91 @@ impl Job {
     /// Writes run one at a time, in order, so a line added after a line still being saved lands
     /// after it, and an edit to a new block waits for the block to exist.
     fn is_write(&self) -> bool {
-        matches!(self, Job::Check { .. } | Job::Edit { .. } | Job::Append { .. } | Job::Replace { .. } | Job::Delete { .. } | Job::CreatePage { .. } | Job::Rename { .. } | Job::Trash { .. } | Job::AddComment { .. })
+        matches!(
+            self,
+            Job::Check { .. }
+                | Job::Edit { .. }
+                | Job::Append { .. }
+                | Job::Replace { .. }
+                | Job::Delete { .. }
+                | Job::CreatePage { .. }
+                | Job::Rename { .. }
+                | Job::Trash { .. }
+                | Job::AddComment { .. }
+        )
     }
 
     /// Swaps ids the app made up for the ones Notion gave back.
     fn resolve(self, ids: &HashMap<String, String>) -> Job {
         let r = |s: String| ids.get(&s).cloned().unwrap_or(s);
         match self {
-            Job::Check { block, checked } => Job::Check { block: r(block), checked },
-            Job::Edit { block, kind, text } => Job::Edit { block: r(block), kind, text },
-            Job::Append { page, new, after, temp } => Job::Append { page: r(page), new, after: after.map(r), temp },
-            Job::Replace { page, old, new, temp } => Job::Replace { page: r(page), old: r(old), new, temp },
+            Job::Check { block, checked } => Job::Check {
+                block: r(block),
+                checked,
+            },
+            Job::Edit { block, kind, text } => Job::Edit {
+                block: r(block),
+                kind,
+                text,
+            },
+            Job::Append {
+                page,
+                new,
+                after,
+                temp,
+            } => Job::Append {
+                page: r(page),
+                new,
+                after: after.map(r),
+                temp,
+            },
+            Job::Replace {
+                page,
+                old,
+                new,
+                temp,
+            } => Job::Replace {
+                page: r(page),
+                old: r(old),
+                new,
+                temp,
+            },
             Job::Delete { block } => Job::Delete { block: r(block) },
-            Job::CreatePage { parent, title_prop, title, temp } => {
+            Job::CreatePage {
+                parent,
+                title_prop,
+                title,
+                temp,
+            } => {
                 let parent = match parent {
                     Parent::Page(p) => Parent::Page(r(p)),
                     Parent::Database(p) => Parent::Database(r(p)),
                     other => other,
                 };
-                Job::CreatePage { parent, title_prop, title, temp }
+                Job::CreatePage {
+                    parent,
+                    title_prop,
+                    title,
+                    temp,
+                }
             }
-            Job::Rename { id, kind, title_prop, title } => Job::Rename { id: r(id), kind, title_prop, title },
+            Job::Rename {
+                id,
+                kind,
+                title_prop,
+                title,
+            } => Job::Rename {
+                id: r(id),
+                kind,
+                title_prop,
+                title,
+            },
             Job::Trash { id, kind } => Job::Trash { id: r(id), kind },
-            Job::AddComment { page, text, temp } => Job::AddComment { page: r(page), text, temp },
+            Job::AddComment { page, text, temp } => Job::AddComment {
+                page: r(page),
+                text,
+                temp,
+            },
             other => other,
         }
     }
@@ -85,35 +225,48 @@ impl Job {
 impl Worker {
     pub fn start(token: String, waker: Waker) -> Worker {
         let (writes, rx) = mpsc::channel::<Job>();
-        let w = Worker { client: Arc::new(Client::new(token.clone())), token: token.into(), done: Arc::default(), waker, writes };
-        let (client, token, done, waker) = (Arc::clone(&w.client), Arc::clone(&w.token), Arc::clone(&w.done), Arc::clone(&w.waker));
-        let _ = std::thread::Builder::new().name("runtion-writes".into()).spawn(move || {
-            let mut ids: HashMap<String, String> = HashMap::new();
-            for job in rx {
-                let job = job.resolve(&ids);
-                let page_of = match &job {
-                    Job::Append { page, .. } | Job::Replace { page, .. } => Some(page.clone()),
-                    _ => None,
-                };
-                let answer = run(&client, &token, job);
-                if let Some(d) = &answer {
-                    match d {
-                        Done::Placed { temp, block, .. } => {
-                            ids.insert(temp.clone(), block.id.clone());
+        let w = Worker {
+            client: Arc::new(Client::new(token.clone())),
+            token: token.into(),
+            done: Arc::default(),
+            waker,
+            writes,
+        };
+        let (client, token, done, waker) = (
+            Arc::clone(&w.client),
+            Arc::clone(&w.token),
+            Arc::clone(&w.done),
+            Arc::clone(&w.waker),
+        );
+        let _ = std::thread::Builder::new()
+            .name("runtion-writes".into())
+            .spawn(move || {
+                let mut ids: HashMap<String, String> = HashMap::new();
+                for job in rx {
+                    let job = job.resolve(&ids);
+                    let page_of = match &job {
+                        Job::Append { page, .. } | Job::Replace { page, .. } => Some(page.clone()),
+                        _ => None,
+                    };
+                    let answer = run(&client, &token, job);
+                    if let Some(d) = &answer {
+                        match d {
+                            Done::Placed { temp, block, .. } => {
+                                ids.insert(temp.clone(), block.id.clone());
+                            }
+                            Done::Created { temp, item } => {
+                                ids.insert(temp.clone(), item.id.clone());
+                            }
+                            _ => {}
                         }
-                        Done::Created { temp, item } => {
-                            ids.insert(temp.clone(), item.id.clone());
-                        }
-                        _ => {}
+                    }
+                    let _ = page_of;
+                    if let Some(d) = answer {
+                        done.lock().expect("worker results").push(d);
+                        waker();
                     }
                 }
-                let _ = page_of;
-                if let Some(d) = answer {
-                    done.lock().expect("worker results").push(d);
-                    waker();
-                }
-            }
-        });
+            });
         w
     }
 
@@ -130,42 +283,53 @@ impl Worker {
             done.lock().expect("worker results").push(d);
             waker();
         };
-        let spawned = std::thread::Builder::new().name("runtion-notion".into()).spawn(move || match job {
-            Job::Sync => {
-                if let Some((items, name)) = cache::load_items(&token) {
-                    post(Done::Cached { items, name });
-                }
-                match client.workspace() {
-                    Ok(items) => {
-                        let name = client.owner_first_name();
-                        cache::save_items(&token, &items, &name);
-                        post(Done::Synced { items, name });
+        let spawned = std::thread::Builder::new()
+            .name("runtion-notion".into())
+            .spawn(move || match job {
+                Job::Sync => {
+                    if let Some((items, name)) = cache::load_items(&token) {
+                        post(Done::Cached { items, name });
                     }
-                    Err(e) => post(Done::SyncFailed(e)),
-                }
-            }
-            Job::Open { seq, id, kind } => {
-                if let Some(doc) = cache::load_doc(&token, &id) {
-                    post(Done::CachedDoc { doc });
-                }
-                match client.open(&id, kind) {
-                    Ok(doc) => {
-                        cache::save_doc(&token, &doc);
-                        post(Done::Opened { seq, doc });
+                    match client.workspace() {
+                        Ok(items) => {
+                            let name = client.owner_first_name();
+                            cache::save_items(&token, &items, &name);
+                            post(Done::Synced { items, name });
+                        }
+                        Err(e) => post(Done::SyncFailed(e)),
                     }
-                    Err(error) => post(Done::OpenFailed { seq, error }),
                 }
-            }
-            Job::Comments { page } => post(Done::Comments { comments: client.comments(&page), page }),
-            Job::Image { url } => post(Done::Image { bytes: client.download(&url), url }),
-            write => {
-                if let Some(d) = run(&client, &token, write) {
-                    post(d);
+                Job::Open { seq, id, kind } => {
+                    if let Some(doc) = cache::load_doc(&token, &id) {
+                        post(Done::CachedDoc { doc });
+                    }
+                    match client.open(&id, kind) {
+                        Ok(doc) => {
+                            cache::save_doc(&token, &doc);
+                            post(Done::Opened { seq, doc });
+                        }
+                        Err(error) => post(Done::OpenFailed { seq, error }),
+                    }
                 }
-            }
-        });
+                Job::Comments { page } => post(Done::Comments {
+                    comments: client.comments(&page),
+                    page,
+                }),
+                Job::Image { url } => post(Done::Image {
+                    bytes: client.download(&url),
+                    url,
+                }),
+                write => {
+                    if let Some(d) = run(&client, &token, write) {
+                        post(d);
+                    }
+                }
+            });
         if let Err(e) = spawned {
-            self.done.lock().expect("worker results").push(Done::WriteFailed(e.to_string()));
+            self.done
+                .lock()
+                .expect("worker results")
+                .push(Done::WriteFailed(e.to_string()));
             (self.waker)();
         }
     }
@@ -180,12 +344,24 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
     let failed = |e: String| Some(Done::WriteFailed(e));
     match job {
         Job::Check { block, checked } => client.set_checked(&block, checked).err().and_then(failed),
-        Job::Edit { block, kind, text } => client.set_text(&block, kind, &text).err().and_then(failed),
-        Job::Append { page, new, after, temp } => match client.append(&page, &new, after.as_deref()) {
+        Job::Edit { block, kind, text } => {
+            client.set_text(&block, kind, &text).err().and_then(failed)
+        }
+        Job::Append {
+            page,
+            new,
+            after,
+            temp,
+        } => match client.append(&page, &new, after.as_deref()) {
             Ok(block) => Some(Done::Placed { page, temp, block }),
             Err(e) => failed(e),
         },
-        Job::Replace { page, old, new, temp } => match client.append(&page, &new, Some(&old)) {
+        Job::Replace {
+            page,
+            old,
+            new,
+            temp,
+        } => match client.append(&page, &new, Some(&old)) {
             Ok(block) => {
                 let _ = client.delete_block(&old);
                 Some(Done::Placed { page, temp, block })
@@ -193,11 +369,24 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             Err(e) => failed(e),
         },
         Job::Delete { block } => client.delete_block(&block).err().and_then(failed),
-        Job::CreatePage { parent, title_prop, title, temp } => Some(match client.create_page(&parent, &title_prop, &title) {
+        Job::CreatePage {
+            parent,
+            title_prop,
+            title,
+            temp,
+        } => Some(match client.create_page(&parent, &title_prop, &title) {
             Ok(item) => Done::Created { temp, item },
             Err(error) => Done::CreateFailed { temp, error },
         }),
-        Job::Rename { id, kind, title_prop, title } => client.set_title(&id, kind, &title_prop, &title).err().and_then(failed),
+        Job::Rename {
+            id,
+            kind,
+            title_prop,
+            title,
+        } => client
+            .set_title(&id, kind, &title_prop, &title)
+            .err()
+            .and_then(failed),
         Job::Trash { id, kind } => match client.trash(&id, kind) {
             Ok(()) => {
                 cache::forget_doc(token, &id);
@@ -205,7 +394,11 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             }
             Err(e) => failed(e),
         },
-        Job::AddComment { page, text, temp } => Some(Done::Commented { comment: client.add_comment(&page, &text), page, temp }),
+        Job::AddComment { page, text, temp } => Some(Done::Commented {
+            comment: client.add_comment(&page, &text),
+            page,
+            temp,
+        }),
         Job::Sync | Job::Open { .. } | Job::Comments { .. } | Job::Image { .. } => None,
     }
 }

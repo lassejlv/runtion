@@ -2,11 +2,15 @@
 //! comments pane. Pages are drawn in `blocks`, databases in `database`.
 
 use rune::tok::TextStyle;
-use rune::{Color, Cursor, Cx, El, SystemMaterial, Tx, WindowBackdrop, col, el, icon, oklch, row, spacer, text, text_input};
+use rune::{
+    Color, Cursor, Cx, El, SystemMaterial, Tx, WindowBackdrop, col, el, icon, oklch, row, spacer,
+    text, text_input,
+};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonMetrics, ButtonVariant, BySize, ControlSize, Dialog, IconButton, IconButtonMetrics, IconButtonVariant, Kit, Menu, MenuEntry,
-    MenuItem, PaletteFocus, PaletteSeed, Placement, Skeleton, Spinner, context_menu,
+    Button, ButtonMetrics, ButtonVariant, BySize, ControlSize, Dialog, IconButton,
+    IconButtonMetrics, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteFocus,
+    PaletteSeed, Placement, Skeleton, Spinner, context_menu,
 };
 
 use crate::icons;
@@ -64,13 +68,22 @@ impl Look {
         self.fg(if self.dark { 0.08 } else { 0.06 })
     }
     pub fn style(&self, size: f32, line: f32, weight: f32) -> TextStyle {
-        TextStyle { size, line_height: line, weight, ..self.k.ty.body }
+        TextStyle {
+            size,
+            line_height: line,
+            weight,
+            ..self.k.ty.body
+        }
     }
     pub fn body(&self) -> TextStyle {
         self.style(15.0, 24.0, 400.0)
     }
     pub fn mono(&self) -> TextStyle {
-        TextStyle { size: 13.0, line_height: 21.0, ..self.k.ty.mono }
+        TextStyle {
+            size: 13.0,
+            line_height: 21.0,
+            ..self.k.ty.mono
+        }
     }
     pub fn tint(&self, t: Tint) -> Color {
         let hue = match t {
@@ -85,20 +98,47 @@ impl Look {
             Tint::Red => 25.0,
         };
         let chroma = if matches!(t, Tint::Brown) { 0.06 } else { 0.13 };
-        if self.dark { oklch(0.74, chroma, hue) } else { oklch(0.55, chroma, hue) }
+        if self.dark {
+            oklch(0.74, chroma, hue)
+        } else {
+            oklch(0.55, chroma, hue)
+        }
     }
 }
 
 fn kit(dark: bool) -> Kit {
     let hex = |h: &str| rune::color::hex(h).expect("a valid colour");
     let seed = if dark {
-        PaletteSeed { bg: hex("#0A0A0A"), fg: hex("#FFFFFF"), accent: hex("#EDEDED") }
+        PaletteSeed {
+            bg: hex("#0A0A0A"),
+            fg: hex("#FFFFFF"),
+            accent: hex("#EDEDED"),
+        }
     } else {
-        PaletteSeed { bg: hex("#FFFFFF"), fg: hex("#000000"), accent: hex("#171717") }
+        PaletteSeed {
+            bg: hex("#FFFFFF"),
+            fg: hex("#000000"),
+            accent: hex("#171717"),
+        }
     };
     let mut k = Kit::from_palette_focus(seed, PaletteFocus::Ink);
-    k.metrics.button = Some(BySize { regular: ButtonMetrics { height: 32.0, padding_x: 14.0, radius: 10.0, icon: 16.0 }, ..ButtonMetrics::kit(&k) });
-    k.metrics.icon_button = Some(BySize { regular: IconButtonMetrics { size: 32.0, radius: 10.0, icon: 16.0 }, ..IconButtonMetrics::kit(&k) });
+    k.metrics.button = Some(BySize {
+        regular: ButtonMetrics {
+            height: 32.0,
+            padding_x: 14.0,
+            radius: 10.0,
+            icon: 16.0,
+        },
+        ..ButtonMetrics::kit(&k)
+    });
+    k.metrics.icon_button = Some(BySize {
+        regular: IconButtonMetrics {
+            size: 32.0,
+            radius: 10.0,
+            icon: 16.0,
+        },
+        ..IconButtonMetrics::kit(&k)
+    });
     k.radius.lg = 16.0;
     k
 }
@@ -119,7 +159,11 @@ fn page_alpha(s: &App, cx: &Cx<App>) -> f32 {
 }
 
 pub fn shortcut(key: &str) -> String {
-    if cfg!(target_os = "macos") { format!("⌘{key}") } else { format!("Ctrl {key}") }
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl {key}")
+    }
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -127,11 +171,23 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let alpha = page_alpha(s, cx);
     let mut k = kit(dark);
     let hex = |h: &str| rune::color::hex(h).expect("a valid colour");
-    let (ground, panel, panel_alpha) = if dark { (hex("#0A0A0A"), hex("#111111"), 0.74) } else { (hex("#F5F5F5"), Color::WHITE, 0.80) };
+    let (ground, panel, panel_alpha) = if dark {
+        (hex("#0A0A0A"), hex("#111111"), 0.74)
+    } else {
+        (hex("#F5F5F5"), Color::WHITE, 0.80)
+    };
     k.c.bg_deep = ground.alpha(alpha);
     k.c.bg_base = panel.alpha(if alpha < 1.0 { panel_alpha } else { 1.0 });
-    k.c.border_muted = if dark { Color::WHITE.alpha(0.08) } else { Color::BLACK.alpha(0.07) };
-    let look = Look { ink: if dark { Color::WHITE } else { Color::BLACK }, dark, k };
+    k.c.border_muted = if dark {
+        Color::WHITE.alpha(0.08)
+    } else {
+        Color::BLACK.alpha(0.07)
+    };
+    let look = Look {
+        ink: if dark { Color::WHITE } else { Color::BLACK },
+        dark,
+        k,
+    };
     let k = &look.k;
 
     let mut layer = Vec::new();
@@ -147,9 +203,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar_padding(10.0, 10.0)
         .sidebar_toggle(SidebarToggle::new().in_header())
         .reduced_motion(cx.is_reduced_motion());
-    let can_comment = s.current.as_deref().is_some_and(|c| s.kind_of(c) == Kind::Page);
+    let can_comment = s
+        .current
+        .as_deref()
+        .is_some_and(|c| s.kind_of(c) == Kind::Page);
     if can_comment {
-        split = split.inspector(&s.comments_pane, |s: &mut App| &mut s.comments_pane, comments_pane(s, &look));
+        split = split.inspector(
+            &s.comments_pane,
+            |s: &mut App| &mut s.comments_pane,
+            comments_pane(s, &look),
+        );
     }
     let shell = split.build(k);
     if s.palette.is_some() {
@@ -167,8 +230,19 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 pub fn page_icon(ic: &PageIcon, kind: Kind, size: f32, look: &Look) -> El {
     match ic {
-        PageIcon::Emoji(e) => text(e.clone()).font(look.style(size * 0.9, size, 400.0)).a11y_hidden(),
-        PageIcon::None => icon(if kind == Kind::Database { &icons::TABLE } else { &icons::FILE_TEXT }, size).color(look.muted()).a11y_hidden(),
+        PageIcon::Emoji(e) => text(e.clone())
+            .font(look.style(size * 0.9, size, 400.0))
+            .a11y_hidden(),
+        PageIcon::None => icon(
+            if kind == Kind::Database {
+                &icons::TABLE
+            } else {
+                &icons::FILE_TEXT
+            },
+            size,
+        )
+        .color(look.muted())
+        .a11y_hidden(),
     }
 }
 
@@ -184,7 +258,14 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     );
     match &s.sync {
         Sync::Loading if s.items.is_empty() => {
-            sb = sb.child(col().key("nav-loading").w_full().px(10.0).pt(6.0).child(Skeleton::new().lines(6).build(k)));
+            sb = sb.child(
+                col()
+                    .key("nav-loading")
+                    .w_full()
+                    .px(10.0)
+                    .pt(6.0)
+                    .child(Skeleton::new().lines(6).build(k)),
+            );
         }
         Sync::Failed(e) if s.items.is_empty() => {
             sb = sb.child(
@@ -195,7 +276,14 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     .pt(6.0)
                     .gap(10.0)
                     .child(text(e.clone()).font(k.ty.ui).color(look.muted()).wrap())
-                    .child(row().child(Button::new("Try again").on_press(|s: &mut App| s.reload()).build(k).key("nav-retry"))),
+                    .child(
+                        row().child(
+                            Button::new("Try again")
+                                .on_press(|s: &mut App| s.reload())
+                                .build(k)
+                                .key("nav-retry"),
+                        ),
+                    ),
             );
         }
         _ => {
@@ -208,23 +296,48 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     }
     let mut footer = col().key("nav-footer").w_full().gap(6.0);
     if s.sync == Sync::Demo {
-        footer = footer.child(text("Demo workspace. Set NOTION_TOKEN to open yours.").key("demo-note").font(k.ty.small).color(look.faint()).wrap().px(10.0));
+        footer = footer.child(
+            text("Demo workspace. Set NOTION_TOKEN to open yours.")
+                .key("demo-note")
+                .font(k.ty.small)
+                .color(look.faint())
+                .wrap()
+                .px(10.0),
+        );
     } else if s.offline {
-        footer = footer.child(text("Offline. Showing the saved copy.").key("offline-note").font(k.ty.small).color(look.faint()).wrap().px(10.0));
+        footer = footer.child(
+            text("Offline. Showing the saved copy.")
+                .key("offline-note")
+                .font(k.ty.small)
+                .color(look.faint())
+                .wrap()
+                .px(10.0),
+        );
     }
     let name = s.first_name.clone().unwrap_or_else(|| "Account".into());
-    let initial = name.chars().next().unwrap_or('A').to_uppercase().to_string();
+    let initial = name
+        .chars()
+        .next()
+        .unwrap_or('A')
+        .to_uppercase()
+        .to_string();
     let avatar = row()
         .size(20.0, 20.0)
         .radius(10.0)
         .center()
         .fill(look.fg(if look.dark { 0.14 } else { 0.10 }))
-        .child(text(initial).font(k.ty.text_xsmall_medium).color(look.text()));
+        .child(
+            text(initial)
+                .font(k.ty.text_xsmall_medium)
+                .color(look.text()),
+        );
     let open = s.menu == Some(MenuAt::Account);
     let trigger = SidebarRow::new(name)
         .avatar(avatar)
         .height(36.0)
-        .on_select(move |s: &mut App, _: &mut Tx| s.menu = if open { None } else { Some(MenuAt::Account) })
+        .on_select(move |s: &mut App, _: &mut Tx| {
+            s.menu = if open { None } else { Some(MenuAt::Account) }
+        })
         .build(k)
         .key("user");
     let menu = Menu::new("user-menu")
@@ -234,10 +347,28 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         .placement(Placement::TopStart)
         .min_width(220.0)
         .on_close(|s: &mut App| s.menu = None)
-        .item(MenuItem::new("Translucent window").key("menu-translucent").checked(s.translucent).on_select(|s: &mut App| s.toggle_translucent()))
-        .item(MenuItem::new("Reload").key("menu-reload").icon(&icons::ARROW_RETURN).shortcut(shortcut("R")).on_select(|s: &mut App| s.reload()))
+        .item(
+            MenuItem::new("Translucent window")
+                .key("menu-translucent")
+                .checked(s.translucent)
+                .on_select(|s: &mut App| s.toggle_translucent()),
+        )
+        .item(
+            MenuItem::new("Reload")
+                .key("menu-reload")
+                .icon(&icons::ARROW_RETURN)
+                .shortcut(shortcut("R"))
+                .on_select(|s: &mut App| s.reload()),
+        )
         .separator()
-        .item(MenuItem::new("Open Notion").key("menu-notion").icon(&icons::EXTERNAL_LINK).on_select_tx(|s: &mut App, tx: &mut Tx| s.follow_link("https://www.notion.so", tx)))
+        .item(
+            MenuItem::new("Open Notion")
+                .key("menu-notion")
+                .icon(&icons::EXTERNAL_LINK)
+                .on_select_tx(|s: &mut App, tx: &mut Tx| {
+                    s.follow_link("https://www.notion.so", tx)
+                }),
+        )
         .build(k, layer);
     footer = footer.child(menu);
     let body = sb.footer(footer).build(k);
@@ -249,26 +380,54 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         Some(MenuAt::Nav(id, _)) => Some(id.clone()),
         _ => None,
     };
-    let mut menu = context_menu("nav-menu", body, at).on_close(|s: &mut App| s.menu = None).min_width(220.0);
+    let mut menu = context_menu("nav-menu", body, at)
+        .on_close(|s: &mut App| s.menu = None)
+        .min_width(220.0);
     if let Some(id) = target {
         let kind = s.kind_of(&id);
         let (a, b, c, d) = (id.clone(), id.clone(), id.clone(), id.clone());
         menu = menu
-            .item(MenuItem::new(if kind == Kind::Database { "New row" } else { "New page inside" }).key("nav-new").icon(&icons::PLUS).on_select_tx(move |s: &mut App, tx: &mut Tx| {
-                let parent = if kind == Kind::Database { Parent::Database(a.clone()) } else { Parent::Page(a.clone()) };
-                s.navigate(&a, true);
-                s.new_page_in(parent, tx);
-            }))
-            .item(MenuItem::new("Rename").key("nav-rename").on_select_tx(move |s: &mut App, tx: &mut Tx| {
-                s.navigate(&b, true);
-                s.menu = None;
-                if s.docs.contains_key(&b) {
-                    s.start_title_edit(tx);
-                }
-            }))
-            .item(MenuItem::new("Copy link").key("nav-copy").icon(&icons::LINK).on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_link(&c, tx)))
+            .item(
+                MenuItem::new(if kind == Kind::Database {
+                    "New row"
+                } else {
+                    "New page inside"
+                })
+                .key("nav-new")
+                .icon(&icons::PLUS)
+                .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                    let parent = if kind == Kind::Database {
+                        Parent::Database(a.clone())
+                    } else {
+                        Parent::Page(a.clone())
+                    };
+                    s.navigate(&a, true);
+                    s.new_page_in(parent, tx);
+                }),
+            )
+            .item(MenuItem::new("Rename").key("nav-rename").on_select_tx(
+                move |s: &mut App, tx: &mut Tx| {
+                    s.navigate(&b, true);
+                    s.menu = None;
+                    if s.docs.contains_key(&b) {
+                        s.start_title_edit(tx);
+                    }
+                },
+            ))
+            .item(
+                MenuItem::new("Copy link")
+                    .key("nav-copy")
+                    .icon(&icons::LINK)
+                    .on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_link(&c, tx)),
+            )
             .separator()
-            .item(MenuItem::new("Move to trash").key("nav-trash").icon(&icons::TRASH).danger(true).on_select(move |s: &mut App| s.ask_trash(&d)));
+            .item(
+                MenuItem::new("Move to trash")
+                    .key("nav-trash")
+                    .icon(&icons::TRASH)
+                    .danger(true)
+                    .on_select(move |s: &mut App| s.ask_trash(&d)),
+            );
     }
     menu.build(k, layer)
 }
@@ -290,20 +449,26 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
         if kids {
             let id = id.clone();
             r = r.trailing(
-                IconButton::new(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT })
-                    .variant(IconButtonVariant::GhostMuted)
-                    .control_size(ControlSize::Small)
-                    .label(if open { "Collapse" } else { "Expand" })
-                    .on_press(move |s: &mut App| s.toggle_expanded(&id))
-                    .build(k)
-                    .key("disclosure"),
+                IconButton::new(if open {
+                    &icons::CHEVRON_DOWN
+                } else {
+                    &icons::CHEVRON_RIGHT
+                })
+                .variant(IconButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .label(if open { "Collapse" } else { "Expand" })
+                .on_press(move |s: &mut App| s.toggle_expanded(&id))
+                .build(k)
+                .key("disclosure"),
             );
         }
         let menu_id = id.clone();
         out.push(
             r.build(k)
                 .key(format!("nav-{}", item.id))
-                .on_secondary_press(move |s: &mut App, at: rune::PointerPress, _: &mut Tx| s.menu = Some(MenuAt::Nav(menu_id.clone(), at))),
+                .on_secondary_press(move |s: &mut App, at: rune::PointerPress, _: &mut Tx| {
+                    s.menu = Some(MenuAt::Nav(menu_id.clone(), at))
+                }),
         );
         if kids && open && depth < 6 {
             tree_rows(s, Some(&item.id), depth + 1, look, out);
@@ -354,23 +519,56 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
                 )
                 .child(text("/").font(k.ty.ui).color(look.faint()));
         }
-        let title = s.docs.get(cur).map(|d| d.title.clone()).or_else(|| s.item(cur).map(|i| i.title.clone())).unwrap_or_default();
-        let title = if title.trim().is_empty() { "Untitled".to_owned() } else { title };
-        crumbs = crumbs.child(text(title).key("crumb-current").font(k.ty.ui_medium).color(look.text()).truncate());
+        let title = s
+            .docs
+            .get(cur)
+            .map(|d| d.title.clone())
+            .or_else(|| s.item(cur).map(|i| i.title.clone()))
+            .unwrap_or_default();
+        let title = if title.trim().is_empty() {
+            "Untitled".to_owned()
+        } else {
+            title
+        };
+        crumbs = crumbs.child(
+            text(title)
+                .key("crumb-current")
+                .font(k.ty.ui_medium)
+                .color(look.text())
+                .truncate(),
+        );
     }
     let mut trailing = row().key("toolbar-actions").gap(4.0).center_y();
     if s.load == Load::Loading || (s.sync == Sync::Loading && !s.items.is_empty()) {
-        trailing = trailing.child(row().key("busy").px(8.0).child(Spinner::new().size(14.0).build(k)));
+        trailing = trailing.child(
+            row()
+                .key("busy")
+                .px(8.0)
+                .child(Spinner::new().size(14.0).build(k)),
+        );
     }
     let Some(cur) = s.current.clone() else {
-        return Toolbar::new().leading(row().gap(8.0).center_y().min_w(0.0).child(nav).child(crumbs)).trailing(trailing);
+        return Toolbar::new()
+            .leading(
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .min_w(0.0)
+                    .child(nav)
+                    .child(crumbs),
+            )
+            .trailing(trailing);
     };
     let kind = s.kind_of(&cur);
     if kind == Kind::Page {
         trailing = trailing.child(
             IconButton::new(&icons::COMMENT)
                 .variant(IconButtonVariant::GhostMuted)
-                .label(if s.comments_pane.is_open() { "Hide comments" } else { "Comments" })
+                .label(if s.comments_pane.is_open() {
+                    "Hide comments"
+                } else {
+                    "Comments"
+                })
                 .help(format!("Comments  {}", shortcut("Shift M")))
                 .expanded(s.comments_pane.is_open())
                 .on_press(|s: &mut App| s.toggle_comments())
@@ -386,7 +584,13 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
         .on_press(move |s: &mut App| s.menu = if open { None } else { Some(MenuAt::Page) })
         .build(k)
         .key("more");
-    let (a, b, c, d, e) = (cur.clone(), cur.clone(), cur.clone(), cur.clone(), cur.clone());
+    let (a, b, c, d, e) = (
+        cur.clone(),
+        cur.clone(),
+        cur.clone(),
+        cur.clone(),
+        cur.clone(),
+    );
     let menu = Menu::new("page-menu")
         .label("Page")
         .trigger(more)
@@ -394,28 +598,77 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
         .placement(Placement::BottomEnd)
         .min_width(230.0)
         .on_close(|s: &mut App| s.menu = None)
-        .item(MenuItem::new(if kind == Kind::Database { "New row" } else { "New page inside" }).key("page-new").icon(&icons::PLUS).shortcut(shortcut("N")).on_select_tx(|s: &mut App, tx: &mut Tx| s.new_page(tx)))
-        .item(MenuItem::new("Rename").key("page-rename").on_select_tx(|s: &mut App, tx: &mut Tx| s.start_title_edit(tx)))
-        .item(MenuItem::new("Copy link").key("page-copy").icon(&icons::LINK).on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_link(&a, tx)))
-        .item(MenuItem::new("Open in Notion").key("page-open").icon(&icons::EXTERNAL_LINK).on_select_tx(move |s: &mut App, tx: &mut Tx| {
-            let url = s.docs.get(&b).map(|d| d.url.clone()).or_else(|| s.item(&b).map(|i| i.url.clone())).unwrap_or_default();
-            if !url.is_empty() {
-                s.menu = None;
-                let _ = tx.open_url(&url);
-            }
-        }))
-        .item(MenuItem::new("Reload").key("page-reload").shortcut(shortcut("R")).on_select(move |s: &mut App| {
-            let _ = &c;
-            s.reload();
-        }))
+        .item(
+            MenuItem::new(if kind == Kind::Database {
+                "New row"
+            } else {
+                "New page inside"
+            })
+            .key("page-new")
+            .icon(&icons::PLUS)
+            .shortcut(shortcut("N"))
+            .on_select_tx(|s: &mut App, tx: &mut Tx| s.new_page(tx)),
+        )
+        .item(
+            MenuItem::new("Rename")
+                .key("page-rename")
+                .on_select_tx(|s: &mut App, tx: &mut Tx| s.start_title_edit(tx)),
+        )
+        .item(
+            MenuItem::new("Copy link")
+                .key("page-copy")
+                .icon(&icons::LINK)
+                .on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_link(&a, tx)),
+        )
+        .item(
+            MenuItem::new("Open in Notion")
+                .key("page-open")
+                .icon(&icons::EXTERNAL_LINK)
+                .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                    let url = s
+                        .docs
+                        .get(&b)
+                        .map(|d| d.url.clone())
+                        .or_else(|| s.item(&b).map(|i| i.url.clone()))
+                        .unwrap_or_default();
+                    if !url.is_empty() {
+                        s.menu = None;
+                        let _ = tx.open_url(&url);
+                    }
+                }),
+        )
+        .item(
+            MenuItem::new("Reload")
+                .key("page-reload")
+                .shortcut(shortcut("R"))
+                .on_select(move |s: &mut App| {
+                    let _ = &c;
+                    s.reload();
+                }),
+        )
         .separator()
-        .item(MenuItem::new("Move to trash").key("page-trash").icon(&icons::TRASH).danger(true).on_select(move |s: &mut App| {
-            let _ = &d;
-            s.ask_trash(&e);
-        }))
+        .item(
+            MenuItem::new("Move to trash")
+                .key("page-trash")
+                .icon(&icons::TRASH)
+                .danger(true)
+                .on_select(move |s: &mut App| {
+                    let _ = &d;
+                    s.ask_trash(&e);
+                }),
+        )
         .build(k, layer);
     trailing = trailing.child(menu);
-    Toolbar::new().leading(row().gap(8.0).center_y().min_w(0.0).child(nav).child(crumbs)).trailing(trailing)
+    Toolbar::new()
+        .leading(
+            row()
+                .gap(8.0)
+                .center_y()
+                .min_w(0.0)
+                .child(nav)
+                .child(crumbs),
+        )
+        .trailing(trailing)
 }
 
 fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
@@ -429,7 +682,12 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         (None, Load::Failed(e), _) => problem(e, look),
         (None, _, Sync::Failed(e)) => problem(e, look),
         (None, _, _) => reading_column(
-            col().key("doc-loading").gap(22.0).pt(4.0).child(Skeleton::new().width(320.0).height(30.0).build(k)).child(Skeleton::new().lines(7).build(k)),
+            col()
+                .key("doc-loading")
+                .gap(22.0)
+                .pt(4.0)
+                .child(Skeleton::new().width(320.0).height(30.0).build(k))
+                .child(Skeleton::new().lines(7).build(k)),
         ),
     };
     let mut panel = col().key("panel").w_full().h_full().min_h(0.0).child(body);
@@ -444,7 +702,14 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                 .center_y()
                 .border_sides([1.0, 0.0, 0.0, 0.0], look.line())
                 .child(icon(&icons::ALERT_TRIANGLE, 14.0).color(look.tint(Tint::Red)))
-                .child(text(msg.clone()).font(k.ty.ui).color(look.muted()).truncate().grow(1.0).min_w(0.0))
+                .child(
+                    text(msg.clone())
+                        .font(k.ty.ui)
+                        .color(look.muted())
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
                 .child(
                     IconButton::new(&icons::X)
                         .variant(IconButtonVariant::GhostMuted)
@@ -472,8 +737,17 @@ pub fn reading_column_with(band: Option<El>, inner: El) -> El {
         .min_h(0.0)
         .items_center()
         .children(band)
-        .child(inner.w_full().max_w(READING_W + 2.0 * GUTTER).px(GUTTER).pt(40.0).pb(160.0))
-        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(
+            inner
+                .w_full()
+                .max_w(READING_W + 2.0 * GUTTER)
+                .px(GUTTER)
+                .pt(40.0)
+                .pb(160.0),
+        )
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
 }
 
 fn problem(msg: &str, look: &Look) -> El {
@@ -482,16 +756,38 @@ fn problem(msg: &str, look: &Look) -> El {
         col()
             .key("problem")
             .gap(12.0)
-            .child(text("Couldn't open this page").font(look.style(20.0, 28.0, 500.0)).color(look.fg(1.0)))
-            .child(text(msg.to_owned()).font(look.body()).color(look.muted()).wrap())
-            .child(row().pt(4.0).child(Button::new("Try again").on_press(|s: &mut App| s.reload()).build(k).key("retry"))),
+            .child(
+                text("Couldn't open this page")
+                    .font(look.style(20.0, 28.0, 500.0))
+                    .color(look.fg(1.0)),
+            )
+            .child(
+                text(msg.to_owned())
+                    .font(look.body())
+                    .color(look.muted())
+                    .wrap(),
+            )
+            .child(
+                row().pt(4.0).child(
+                    Button::new("Try again")
+                        .on_press(|s: &mut App| s.reload())
+                        .build(k)
+                        .key("retry"),
+                ),
+            ),
     )
 }
 
 fn comments_pane(s: &App, look: &Look) -> El {
     let k = &look.k;
     let page = s.current.clone().unwrap_or_default();
-    let mut list = col().key("comment-list").w_full().gap(16.0).px(16.0).pt(16.0).pb(8.0);
+    let mut list = col()
+        .key("comment-list")
+        .w_full()
+        .gap(16.0)
+        .px(16.0)
+        .pt(16.0)
+        .pb(8.0);
     match s.comments.get(&page) {
         None | Some(Comments::Loading) => list = list.child(Skeleton::new().lines(3).build(k)),
         Some(Comments::Failed(e)) => {
@@ -500,9 +796,16 @@ fn comments_pane(s: &App, look: &Look) -> El {
             } else {
                 e.as_str()
             };
-            list = list.child(text(hint.to_owned()).font(k.ty.ui).color(look.muted()).wrap());
+            list = list.child(
+                text(hint.to_owned())
+                    .font(k.ty.ui)
+                    .color(look.muted())
+                    .wrap(),
+            );
         }
-        Some(Comments::Ready(c)) if c.is_empty() => list = list.child(text("No comments yet").font(k.ty.ui).color(look.muted())),
+        Some(Comments::Ready(c)) if c.is_empty() => {
+            list = list.child(text("No comments yet").font(k.ty.ui).color(look.muted()))
+        }
         Some(Comments::Ready(c)) => {
             for comment in c {
                 list = list.child(
@@ -510,8 +813,20 @@ fn comments_pane(s: &App, look: &Look) -> El {
                         .key(format!("comment-{}", comment.id))
                         .w_full()
                         .gap(4.0)
-                        .child(text(comment.when.clone()).font(k.ty.small).color(look.faint()))
-                        .child(crate::blocks::rich_text(&comment.text, look.style(14.0, 21.0, 400.0), look.text(), look).selectable(true)),
+                        .child(
+                            text(comment.when.clone())
+                                .font(k.ty.small)
+                                .color(look.faint()),
+                        )
+                        .child(
+                            crate::blocks::rich_text(
+                                &comment.text,
+                                look.style(14.0, 21.0, 400.0),
+                                look.text(),
+                                look,
+                            )
+                            .selectable(true),
+                        ),
                 );
             }
         }
@@ -542,8 +857,22 @@ fn comments_pane(s: &App, look: &Look) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(row().w_full().h(48.0).px(16.0).center_y().child(text("Comments").font(k.ty.ui_medium).color(look.text())))
-        .child(col().w_full().grow(1.0).min_h(0.0).child(list).scroll(rune::ScrollSpec { stick_bottom: true }))
+        .child(
+            row()
+                .w_full()
+                .h(48.0)
+                .px(16.0)
+                .center_y()
+                .child(text("Comments").font(k.ty.ui_medium).color(look.text())),
+        )
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(list)
+                .scroll(rune::ScrollSpec { stick_bottom: true }),
+        )
         .child(composer)
 }
 
@@ -551,7 +880,11 @@ fn comments_pane(s: &App, look: &Look) -> El {
 fn danger_kit(look: &Look) -> Kit {
     let mut k = look.k.clone();
     let red = look.tint(Tint::Red);
-    let red = if look.dark { oklch(0.62, 0.19, 25.0) } else { red };
+    let red = if look.dark {
+        oklch(0.62, 0.19, 25.0)
+    } else {
+        red
+    };
     k.c.bg_contrast = red;
     k.c.contrast_hover = Color::WHITE.alpha(0.10);
     k.c.contrast_pressed = Color::BLACK.alpha(0.10);
@@ -562,10 +895,15 @@ fn danger_kit(look: &Look) -> Kit {
 fn trash_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
     let k = &look.k;
     let Some(id) = &s.confirm_trash else { return };
-    let title = s.item(id).map_or("this page", |i| i.title_or_untitled()).to_owned();
+    let title = s
+        .item(id)
+        .map_or("this page", |i| i.title_or_untitled())
+        .to_owned();
     let kids = s.has_children(id);
     let body = if kids {
-        format!("“{title}” and the pages inside it go to Notion's trash. You can restore them from there for 30 days.")
+        format!(
+            "“{title}” and the pages inside it go to Notion's trash. You can restore them from there for 30 days."
+        )
     } else {
         format!("“{title}” goes to Notion's trash. You can restore it from there for 30 days.")
     };
@@ -573,8 +911,20 @@ fn trash_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .w_full()
         .gap(8.0)
         .child(spacer())
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.confirm_trash = None).build(k).key("trash-cancel"))
-        .child(Button::new("Move to trash").variant(ButtonVariant::Contrast).on_press(|s: &mut App| s.trash()).build(&danger_kit(look)).key("trash-confirm"));
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.confirm_trash = None)
+                .build(k)
+                .key("trash-cancel"),
+        )
+        .child(
+            Button::new("Move to trash")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut App| s.trash())
+                .build(&danger_kit(look))
+                .key("trash-confirm"),
+        );
     Dialog::new("trash", "Move to trash?")
         .description(body)
         .open(true)
@@ -611,17 +961,43 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
         .border_sides([0.0, 0.0, 1.0, 0.0], look.line())
         .child(icon(&icons::SEARCH, 18.0).color(look.muted()))
         .child(field);
-    let heading = if p.query.text.trim().is_empty() { "Recent" } else { "Pages" };
+    let heading = if p.query.text.trim().is_empty() {
+        "Recent"
+    } else {
+        "Pages"
+    };
     let mut list = col().key("palette-results").w_full().padding(8.0);
     if results.is_empty() {
-        list = list.child(row().h(40.0).px(10.0).center_y().child(text("No pages match").font(look.style(13.0, 18.0, 400.0)).color(look.muted())));
+        list = list.child(
+            row().h(40.0).px(10.0).center_y().child(
+                text("No pages match")
+                    .font(look.style(13.0, 18.0, 400.0))
+                    .color(look.muted()),
+            ),
+        );
     } else {
-        list = list.child(text(heading).font(look.style(12.0, 16.0, 500.0)).color(look.faint()).px(10.0).pt(4.0).pb(6.0));
+        list = list.child(
+            text(heading)
+                .font(look.style(12.0, 16.0, 500.0))
+                .color(look.faint())
+                .px(10.0)
+                .pt(4.0)
+                .pb(6.0),
+        );
     }
     for (i, item) in results.iter().enumerate() {
         let id = item.id.clone();
-        let trail = s.ancestors(&item.id).iter().map(|a| a.title_or_untitled().to_owned()).collect::<Vec<_>>().join(" / ");
-        let trail = if trail.is_empty() && item.kind == Kind::Database { "Database".to_owned() } else { trail };
+        let trail = s
+            .ancestors(&item.id)
+            .iter()
+            .map(|a| a.title_or_untitled().to_owned())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let trail = if trail.is_empty() && item.kind == Kind::Database {
+            "Database".to_owned()
+        } else {
+            trail
+        };
         let mut r = row()
             .key(format!("palette-{}", item.id))
             .w_full()
@@ -635,10 +1011,29 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
             .cursor(Cursor::Pointer)
             .role("option")
             .label(item.title_or_untitled().to_owned())
-            .child(row().key("lead").size(24.0, 24.0).center().child(page_icon(&item.icon, item.kind, 18.0, look)))
-            .child(text(item.title_or_untitled().to_owned()).font(look.style(13.0, 18.0, 500.0)).color(look.text()).truncate().shrink())
+            .child(
+                row()
+                    .key("lead")
+                    .size(24.0, 24.0)
+                    .center()
+                    .child(page_icon(&item.icon, item.kind, 18.0, look)),
+            )
+            .child(
+                text(item.title_or_untitled().to_owned())
+                    .font(look.style(13.0, 18.0, 500.0))
+                    .color(look.text())
+                    .truncate()
+                    .shrink(),
+            )
             .child(spacer())
-            .child(text(trail).font(look.style(12.0, 16.0, 400.0)).color(look.faint()).truncate().shrink().max_w(240.0))
+            .child(
+                text(trail)
+                    .font(look.style(12.0, 16.0, 400.0))
+                    .color(look.faint())
+                    .truncate()
+                    .shrink()
+                    .max_w(240.0),
+            )
             .on_press(move |s: &mut App| {
                 s.palette = None;
                 s.navigate(&id, true);
@@ -656,9 +1051,21 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
         .gap(14.0)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], look.line())
-        .child(text("↑↓ to move").font(look.style(12.0, 16.0, 400.0)).color(look.faint()))
-        .child(text("Return to open").font(look.style(12.0, 16.0, 400.0)).color(look.faint()))
-        .child(text("Esc to close").font(look.style(12.0, 16.0, 400.0)).color(look.faint()));
+        .child(
+            text("↑↓ to move")
+                .font(look.style(12.0, 16.0, 400.0))
+                .color(look.faint()),
+        )
+        .child(
+            text("Return to open")
+                .font(look.style(12.0, 16.0, 400.0))
+                .color(look.faint()),
+        )
+        .child(
+            text("Esc to close")
+                .font(look.style(12.0, 16.0, 400.0))
+                .color(look.faint()),
+        );
     Dialog::new("palette", "Search")
         .header(false)
         .open(true)
@@ -676,7 +1083,10 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
     let turnable = s
         .current_doc()
         .and_then(|d| match &d.body {
-            Body::Page { blocks, .. } => blocks.iter().find(|b| b.id == block).map(|b| b.kind.api_name().is_some() || matches!(b.kind, crate::notion::BlockKind::Code { .. })),
+            Body::Page { blocks, .. } => blocks.iter().find(|b| b.id == block).map(|b| {
+                b.kind.api_name().is_some()
+                    || matches!(b.kind, crate::notion::BlockKind::Code { .. })
+            }),
             Body::Database { .. } => None,
         })
         .unwrap_or(false);
@@ -686,12 +1096,27 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
             .iter()
             .map(|(label, kind)| {
                 let (id, kind) = (block.to_owned(), *kind);
-                MenuEntry::item(MenuItem::new(*label).key(format!("into-{kind}")).on_select(move |s: &mut App| s.turn_into(&id, kind)))
+                MenuEntry::item(
+                    MenuItem::new(*label)
+                        .key(format!("into-{kind}"))
+                        .on_select(move |s: &mut App| s.turn_into(&id, kind)),
+                )
             })
             .collect();
-        items.push(MenuItem::new("Turn into").key("block-turn").submenu(entries, s.submenu).on_submenu(|s: &mut App, open| s.submenu = open));
+        items.push(
+            MenuItem::new("Turn into")
+                .key("block-turn")
+                .submenu(entries, s.submenu)
+                .on_submenu(|s: &mut App, open| s.submenu = open),
+        );
     }
     let id = block.to_owned();
-    items.push(MenuItem::new("Delete").key("block-delete").icon(&icons::TRASH).danger(true).on_select(move |s: &mut App| s.delete_block(&id)));
+    items.push(
+        MenuItem::new("Delete")
+            .key("block-delete")
+            .icon(&icons::TRASH)
+            .danger(true)
+            .on_select(move |s: &mut App| s.delete_block(&id)),
+    );
     items
 }

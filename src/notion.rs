@@ -22,7 +22,9 @@ pub enum Icon {
 impl Icon {
     fn parse(v: &Value) -> Icon {
         match v.get("type").and_then(Value::as_str) {
-            Some("emoji") => v["emoji"].as_str().map_or(Icon::None, |e| Icon::Emoji(e.to_owned())),
+            Some("emoji") => v["emoji"]
+                .as_str()
+                .map_or(Icon::None, |e| Icon::Emoji(e.to_owned())),
             _ => Icon::None,
         }
     }
@@ -67,7 +69,11 @@ pub struct Item {
 
 impl Item {
     pub fn title_or_untitled(&self) -> &str {
-        if self.title.trim().is_empty() { "Untitled" } else { &self.title }
+        if self.title.trim().is_empty() {
+            "Untitled"
+        } else {
+            &self.title
+        }
     }
 }
 
@@ -125,7 +131,10 @@ pub struct Text(pub Vec<Run>);
 
 impl Text {
     pub fn plain(s: impl Into<String>) -> Text {
-        Text(vec![Run { text: s.into(), ..Run::default() }])
+        Text(vec![Run {
+            text: s.into(),
+            ..Run::default()
+        }])
     }
 
     pub fn to_plain(&self) -> String {
@@ -139,7 +148,14 @@ impl Text {
     /// Whether editing it as plain text loses nothing: no styles, links or mentions.
     pub fn is_simple(&self) -> bool {
         self.0.iter().all(|r| {
-            !r.bold && !r.italic && !r.code && !r.strike && !r.underline && r.color.is_none() && r.background.is_none() && r.href.is_none()
+            !r.bold
+                && !r.italic
+                && !r.code
+                && !r.strike
+                && !r.underline
+                && r.color.is_none()
+                && r.background.is_none()
+                && r.href.is_none()
         })
     }
 
@@ -151,7 +167,8 @@ impl Text {
                     .map(|r| {
                         let ann = &r["annotations"];
                         let flag = |k: &str| ann[k].as_bool().unwrap_or(false);
-                        let (color, background) = match ann["color"].as_str().and_then(Tint::parse) {
+                        let (color, background) = match ann["color"].as_str().and_then(Tint::parse)
+                        {
                             Some((t, true)) => (None, Some(t)),
                             Some((t, false)) => (Some(t), None),
                             None => (None, None),
@@ -178,24 +195,45 @@ impl Text {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BlockKind {
     Paragraph(Text),
-    Heading { level: u8, text: Text, toggle: bool },
+    Heading {
+        level: u8,
+        text: Text,
+        toggle: bool,
+    },
     Bulleted(Text),
     Numbered(Text),
-    Todo { text: Text, checked: bool },
+    Todo {
+        text: Text,
+        checked: bool,
+    },
     Toggle(Text),
     Quote(Text),
-    Callout { icon: Icon, text: Text },
-    Code { code: String, language: String },
+    Callout {
+        icon: Icon,
+        text: Text,
+    },
+    Code {
+        code: String,
+        language: String,
+    },
     Divider,
     ChildPage(String),
     ChildDatabase(String),
-    Table { header_row: bool },
+    Table {
+        header_row: bool,
+    },
     TableRow(Vec<Text>),
     Columns,
     Column,
     /// A bookmark, embed, file, PDF, video or link preview: shown as a link to open.
-    Link { label: String, url: String },
-    Image { url: String, caption: String },
+    Link {
+        label: String,
+        url: String,
+    },
+    Image {
+        url: String,
+        caption: String,
+    },
     Equation(String),
     Unsupported(String),
 }
@@ -256,7 +294,11 @@ pub struct Block {
 
 impl Block {
     pub fn new(id: impl Into<String>, kind: BlockKind) -> Block {
-        Block { id: id.into(), kind, children: Vec::new() }
+        Block {
+            id: id.into(),
+            kind,
+            children: Vec::new(),
+        }
     }
 
     pub fn with(mut self, children: Vec<Block>) -> Block {
@@ -285,23 +327,45 @@ impl Block {
             },
             "bulleted_list_item" => BlockKind::Bulleted(text()),
             "numbered_list_item" => BlockKind::Numbered(text()),
-            "to_do" => BlockKind::Todo { text: text(), checked: body["checked"].as_bool().unwrap_or(false) },
+            "to_do" => BlockKind::Todo {
+                text: text(),
+                checked: body["checked"].as_bool().unwrap_or(false),
+            },
             "toggle" => BlockKind::Toggle(text()),
             "quote" => BlockKind::Quote(text()),
-            "callout" => BlockKind::Callout { icon: Icon::parse(&body["icon"]), text: text() },
+            "callout" => BlockKind::Callout {
+                icon: Icon::parse(&body["icon"]),
+                text: text(),
+            },
             "code" => BlockKind::Code {
                 code: text().to_plain(),
                 language: body["language"].as_str().unwrap_or("plain text").to_owned(),
             },
             "divider" => BlockKind::Divider,
-            "child_page" => BlockKind::ChildPage(body["title"].as_str().unwrap_or_default().to_owned()),
-            "child_database" => BlockKind::ChildDatabase(body["title"].as_str().unwrap_or_default().to_owned()),
-            "table" => BlockKind::Table { header_row: body["has_column_header"].as_bool().unwrap_or(false) },
-            "table_row" => BlockKind::TableRow(body["cells"].as_array().map(|c| c.iter().map(Text::parse).collect()).unwrap_or_default()),
+            "child_page" => {
+                BlockKind::ChildPage(body["title"].as_str().unwrap_or_default().to_owned())
+            }
+            "child_database" => {
+                BlockKind::ChildDatabase(body["title"].as_str().unwrap_or_default().to_owned())
+            }
+            "table" => BlockKind::Table {
+                header_row: body["has_column_header"].as_bool().unwrap_or(false),
+            },
+            "table_row" => BlockKind::TableRow(
+                body["cells"]
+                    .as_array()
+                    .map(|c| c.iter().map(Text::parse).collect())
+                    .unwrap_or_default(),
+            ),
             "column_list" => BlockKind::Columns,
             "column" => BlockKind::Column,
-            "equation" => BlockKind::Equation(body["expression"].as_str().unwrap_or_default().to_owned()),
-            "image" => BlockKind::Image { url: url(body), caption: Text::parse(&body["caption"]).to_plain() },
+            "equation" => {
+                BlockKind::Equation(body["expression"].as_str().unwrap_or_default().to_owned())
+            }
+            "image" => BlockKind::Image {
+                url: url(body),
+                caption: Text::parse(&body["caption"]).to_plain(),
+            },
             "bookmark" | "embed" | "link_preview" | "file" | "pdf" | "video" | "audio" => {
                 let caption = Text::parse(&body["caption"]).to_plain();
                 let name = body["name"].as_str().unwrap_or_default();
@@ -321,7 +385,8 @@ impl Block {
 fn title_case(s: &str) -> String {
     let s = s.replace('_', " ");
     let mut c = s.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+    c.next()
+        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -340,7 +405,10 @@ pub struct Cell {
 
 impl Cell {
     pub fn text(s: impl Into<String>) -> Cell {
-        Cell { text: s.into(), ..Cell::default() }
+        Cell {
+            text: s.into(),
+            ..Cell::default()
+        }
     }
 }
 
@@ -361,8 +429,14 @@ pub struct Row {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Body {
-    Page { props: Vec<(String, Cell)>, blocks: Vec<Block> },
-    Database { columns: Vec<Column>, rows: Vec<Row> },
+    Page {
+        props: Vec<(String, Cell)>,
+        blocks: Vec<Block>,
+    },
+    Database {
+        columns: Vec<Column>,
+        rows: Vec<Row>,
+    },
 }
 
 /// One opened page or database.
@@ -406,7 +480,11 @@ pub fn find_block_mut<'a>(blocks: &'a mut [Block], id: &str) -> Option<&'a mut B
 }
 
 fn cover_url(v: &Value) -> Option<String> {
-    v["external"]["url"].as_str().or_else(|| v["file"]["url"].as_str()).filter(|u| !u.is_empty()).map(str::to_owned)
+    v["external"]["url"]
+        .as_str()
+        .or_else(|| v["file"]["url"].as_str())
+        .filter(|u| !u.is_empty())
+        .map(str::to_owned)
 }
 
 fn title_of(props: &Value) -> String {
@@ -421,13 +499,12 @@ fn title_of(props: &Value) -> String {
 /// day, since "Dec 10, 2026" sorts by its digits.
 pub fn natural_key(s: &str) -> String {
     let lower = s.to_lowercase();
-    let mut parts = lower.split(|c: char| c == ' ' || c == ',').filter(|p| !p.is_empty());
-    if let (Some(m), Some(d), Some(y)) = (parts.next(), parts.next(), parts.next()) {
-        if let Some(mi) = MONTHS.iter().position(|x| x.to_lowercase() == m) {
-            if let (Ok(d), Ok(y)) = (d.parse::<u32>(), y.parse::<u32>()) {
-                return format!("{y:04}-{:02}-{d:02}", mi + 1);
-            }
-        }
+    let mut parts = lower.split([' ', ',']).filter(|p| !p.is_empty());
+    if let (Some(m), Some(d), Some(y)) = (parts.next(), parts.next(), parts.next())
+        && let Some(mi) = MONTHS.iter().position(|x| x.to_lowercase() == m)
+        && let (Ok(d), Ok(y)) = (d.parse::<u32>(), y.parse::<u32>())
+    {
+        return format!("{y:04}-{:02}-{d:02}", mi + 1);
     }
     let mut out = String::new();
     let mut digits = String::new();
@@ -448,13 +525,19 @@ pub fn natural_key(s: &str) -> String {
     out
 }
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 /// "2026-12-10" or "2026-12-10T08:00:00.000Z" as "Dec 10, 2026".
 pub fn pretty_date(iso: &str) -> String {
     let date = iso.get(..10).unwrap_or(iso);
     let mut parts = date.split('-');
-    match (parts.next(), parts.next().and_then(|m| m.parse::<usize>().ok()), parts.next().and_then(|d| d.parse::<u32>().ok())) {
+    match (
+        parts.next(),
+        parts.next().and_then(|m| m.parse::<usize>().ok()),
+        parts.next().and_then(|d| d.parse::<u32>().ok()),
+    ) {
         (Some(y), Some(m @ 1..=12), Some(d)) => format!("{} {d}, {y}", MONTHS[m - 1]),
         _ => iso.to_owned(),
     }
@@ -466,9 +549,21 @@ fn prop_cell(p: &Value) -> Cell {
     let v = &p[ty];
     let tint = |o: &Value| o["color"].as_str().and_then(Tint::parse).map(|(t, _)| t);
     match ty {
-        "select" | "status" => Cell { text: prop_text(p), tint: tint(v), check: None },
-        "multi_select" => Cell { text: prop_text(p), tint: v.as_array().and_then(|a| a.first()).and_then(tint), check: None },
-        "checkbox" => Cell { text: String::new(), tint: None, check: v.as_bool() },
+        "select" | "status" => Cell {
+            text: prop_text(p),
+            tint: tint(v),
+            check: None,
+        },
+        "multi_select" => Cell {
+            text: prop_text(p),
+            tint: v.as_array().and_then(|a| a.first()).and_then(tint),
+            check: None,
+        },
+        "checkbox" => Cell {
+            text: String::new(),
+            tint: None,
+            check: v.as_bool(),
+        },
         _ => Cell::text(prop_text(p)),
     }
 }
@@ -478,7 +573,14 @@ fn prop_text(p: &Value) -> String {
     let ty = p["type"].as_str().unwrap_or_default();
     let v = &p[ty];
     let names = |a: &Value, key: &str| -> String {
-        a.as_array().map(|a| a.iter().filter_map(|x| x[key].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
+        a.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x[key].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
     };
     match ty {
         "title" | "rich_text" => Text::parse(v).to_plain(),
@@ -490,7 +592,12 @@ fn prop_text(p: &Value) -> String {
             (Some(s), None) => pretty_date(s),
             _ => String::new(),
         },
-        "checkbox" => if v.as_bool().unwrap_or(false) { "Yes" } else { "No" }.to_owned(),
+        "checkbox" => if v.as_bool().unwrap_or(false) {
+            "Yes"
+        } else {
+            "No"
+        }
+        .to_owned(),
         "url" | "email" | "phone_number" => v.as_str().unwrap_or_default().to_owned(),
         "people" => names(v, "name"),
         "created_by" | "last_edited_by" => v["name"].as_str().unwrap_or_default().to_owned(),
@@ -515,15 +622,32 @@ fn prop_text(p: &Value) -> String {
             match t {
                 "string" => v["string"].as_str().unwrap_or_default().to_owned(),
                 "number" => v["number"].as_f64().map(fmt_number).unwrap_or_default(),
-                "boolean" => if v["boolean"].as_bool().unwrap_or(false) { "Yes" } else { "No" }.to_owned(),
-                "date" => v["date"]["start"].as_str().map(pretty_date).unwrap_or_default(),
+                "boolean" => if v["boolean"].as_bool().unwrap_or(false) {
+                    "Yes"
+                } else {
+                    "No"
+                }
+                .to_owned(),
+                "date" => v["date"]["start"]
+                    .as_str()
+                    .map(pretty_date)
+                    .unwrap_or_default(),
                 _ => String::new(),
             }
         }
         "rollup" => match v["type"].as_str() {
             Some("number") => v["number"].as_f64().map(fmt_number).unwrap_or_default(),
-            Some("array") => v["array"].as_array().map_or(String::new(), |a| a.iter().map(prop_text).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")),
-            Some("date") => v["date"]["start"].as_str().map(pretty_date).unwrap_or_default(),
+            Some("array") => v["array"].as_array().map_or(String::new(), |a| {
+                a.iter()
+                    .map(prop_text)
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }),
+            Some("date") => v["date"]["start"]
+                .as_str()
+                .map(pretty_date)
+                .unwrap_or_default(),
             _ => String::new(),
         },
         _ => String::new(),
@@ -531,7 +655,11 @@ fn prop_text(p: &Value) -> String {
 }
 
 fn fmt_number(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { format!("{n:.2}") }
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n:.2}")
+    }
 }
 
 pub struct Client {
@@ -556,9 +684,24 @@ impl Client {
         loop {
             tries += 1;
             let res = match (method, &body) {
-                ("GET", _) => self.agent.get(&url).header("Authorization", &auth).header("Notion-Version", VERSION).call(),
-                ("PATCH", Some(b)) => self.agent.patch(&url).header("Authorization", &auth).header("Notion-Version", VERSION).send_json(b),
-                ("DELETE", _) => self.agent.delete(&url).header("Authorization", &auth).header("Notion-Version", VERSION).call(),
+                ("GET", _) => self
+                    .agent
+                    .get(&url)
+                    .header("Authorization", &auth)
+                    .header("Notion-Version", VERSION)
+                    .call(),
+                ("PATCH", Some(b)) => self
+                    .agent
+                    .patch(&url)
+                    .header("Authorization", &auth)
+                    .header("Notion-Version", VERSION)
+                    .send_json(b),
+                ("DELETE", _) => self
+                    .agent
+                    .delete(&url)
+                    .header("Authorization", &auth)
+                    .header("Notion-Version", VERSION)
+                    .call(),
                 (_, b) => self
                     .agent
                     .post(&url)
@@ -568,7 +711,9 @@ impl Client {
             };
             let mut res = res.map_err(|e| match e {
                 ureq::Error::Timeout(_) => "Notion took too long to answer.".to_owned(),
-                ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => "Couldn't reach Notion. Check your connection.".to_owned(),
+                ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
+                    "Couldn't reach Notion. Check your connection.".to_owned()
+                }
                 e => e.to_string(),
             })?;
             let status = res.status().as_u16();
@@ -581,7 +726,9 @@ impl Client {
                 return Err(match status {
                     401 => "Notion didn't accept the token. Check NOTION_TOKEN.".to_owned(),
                     404 => "This page isn't shared with the integration.".to_owned(),
-                    _ => v["message"].as_str().map_or_else(|| format!("Notion answered {status}."), str::to_owned),
+                    _ => v["message"]
+                        .as_str()
+                        .map_or_else(|| format!("Notion answered {status}."), str::to_owned),
                 });
             }
             return Ok(v);
@@ -599,8 +746,14 @@ impl Client {
             }
             let v = self.send("POST", "search", Some(body))?;
             for r in v["results"].as_array().into_iter().flatten() {
-                let kind = if r["object"] == "database" { Kind::Database } else { Kind::Page };
-                if r["archived"].as_bool().unwrap_or(false) || r["in_trash"].as_bool().unwrap_or(false) {
+                let kind = if r["object"] == "database" {
+                    Kind::Database
+                } else {
+                    Kind::Page
+                };
+                if r["archived"].as_bool().unwrap_or(false)
+                    || r["in_trash"].as_bool().unwrap_or(false)
+                {
                     continue;
                 }
                 let title = match kind {
@@ -627,7 +780,9 @@ impl Client {
     /// The first name of the person who added the integration, when Notion says.
     pub fn owner_first_name(&self) -> Option<String> {
         let v = self.send("GET", "users/me", None).ok()?;
-        let name = v["bot"]["owner"]["user"]["name"].as_str().or_else(|| v["name"].as_str())?;
+        let name = v["bot"]["owner"]["user"]["name"]
+            .as_str()
+            .or_else(|| v["name"].as_str())?;
         name.split_whitespace().next().map(str::to_owned)
     }
 
@@ -643,7 +798,10 @@ impl Client {
             for raw in v["results"].as_array().into_iter().flatten() {
                 let mut b = Block::parse(raw);
                 let nested = raw["has_children"].as_bool().unwrap_or(false)
-                    && !matches!(b.kind, BlockKind::ChildPage(_) | BlockKind::ChildDatabase(_));
+                    && !matches!(
+                        b.kind,
+                        BlockKind::ChildPage(_) | BlockKind::ChildDatabase(_)
+                    );
                 if nested && depth < MAX_DEPTH {
                     b.children = self.children(&b.id, depth + 1)?;
                 }
@@ -674,8 +832,11 @@ impl Client {
                 }
             }
         }
-        props.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-        let title_prop = p["properties"].as_object().and_then(|m| m.iter().find(|(_, v)| v["type"] == "title")).map_or_else(title_prop, |(k, _)| k.clone());
+        props.sort_by_key(|a| a.0.to_lowercase());
+        let title_prop = p["properties"]
+            .as_object()
+            .and_then(|m| m.iter().find(|(_, v)| v["type"] == "title"))
+            .map_or_else(title_prop, |(k, _)| k.clone());
         Ok(Doc {
             id: id.to_owned(),
             title: title_of(&p["properties"]),
@@ -683,7 +844,10 @@ impl Client {
             url: p["url"].as_str().unwrap_or_default().to_owned(),
             cover: cover_url(&p["cover"]),
             title_prop,
-            body: Body::Page { props, blocks: self.children(id, 0)? },
+            body: Body::Page {
+                props,
+                blocks: self.children(id, 0)?,
+            },
         })
     }
 
@@ -691,7 +855,14 @@ impl Client {
         let d = self.send("GET", &format!("databases/{id}"), None)?;
         let mut columns: Vec<Column> = d["properties"]
             .as_object()
-            .map(|m| m.iter().map(|(name, v)| Column { name: name.clone(), kind: v["type"].as_str().unwrap_or_default().to_owned() }).collect())
+            .map(|m| {
+                m.iter()
+                    .map(|(name, v)| Column {
+                        name: name.clone(),
+                        kind: v["type"].as_str().unwrap_or_default().to_owned(),
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         columns.sort_by_key(|c| (c.kind != "title", c.name.to_lowercase()));
         let mut rows = Vec::new();
@@ -728,11 +899,21 @@ impl Client {
     }
 
     pub fn set_checked(&self, block: &str, checked: bool) -> Result<(), String> {
-        self.send("PATCH", &format!("blocks/{block}"), Some(json!({ "to_do": { "checked": checked } }))).map(drop)
+        self.send(
+            "PATCH",
+            &format!("blocks/{block}"),
+            Some(json!({ "to_do": { "checked": checked } })),
+        )
+        .map(drop)
     }
 
     pub fn set_text(&self, block: &str, kind: &str, text: &str) -> Result<(), String> {
-        self.send("PATCH", &format!("blocks/{block}"), Some(json!({ kind: { "rich_text": rich(text) } }))).map(drop)
+        self.send(
+            "PATCH",
+            &format!("blocks/{block}"),
+            Some(json!({ kind: { "rich_text": rich(text) } })),
+        )
+        .map(drop)
     }
 
     /// Adds a block to a page, at the end or right after `after`, and returns the block Notion made.
@@ -744,18 +925,29 @@ impl Client {
         let v = self.send("PATCH", &format!("blocks/{page}/children"), Some(body))?;
         let results = v["results"].as_array().cloned().unwrap_or_default();
         let made = match after {
-            Some(a) => results.iter().skip_while(|b| b["id"] != a).nth(1).or_else(|| results.iter().find(|b| b["type"] == new.kind)),
+            Some(a) => results
+                .iter()
+                .skip_while(|b| b["id"] != a)
+                .nth(1)
+                .or_else(|| results.iter().find(|b| b["type"] == new.kind)),
             None => results.last(),
         };
-        made.map(Block::parse).ok_or_else(|| "Notion didn't return the new block.".to_owned())
+        made.map(Block::parse)
+            .ok_or_else(|| "Notion didn't return the new block.".to_owned())
     }
 
     pub fn delete_block(&self, block: &str) -> Result<(), String> {
-        self.send("DELETE", &format!("blocks/{block}"), None).map(drop)
+        self.send("DELETE", &format!("blocks/{block}"), None)
+            .map(drop)
     }
 
     /// Makes a page under a page or in a database, titled `title`.
-    pub fn create_page(&self, parent: &Parent, title_prop: &str, title: &str) -> Result<Item, String> {
+    pub fn create_page(
+        &self,
+        parent: &Parent,
+        title_prop: &str,
+        title: &str,
+    ) -> Result<Item, String> {
         let parent_json = match parent {
             Parent::Database(id) => json!({ "database_id": id }),
             Parent::Page(id) | Parent::Block(id) => json!({ "page_id": id }),
@@ -773,10 +965,24 @@ impl Client {
         })
     }
 
-    pub fn set_title(&self, page: &str, kind: Kind, title_prop: &str, title: &str) -> Result<(), String> {
+    pub fn set_title(
+        &self,
+        page: &str,
+        kind: Kind,
+        title_prop: &str,
+        title: &str,
+    ) -> Result<(), String> {
         match kind {
-            Kind::Page => self.send("PATCH", &format!("pages/{page}"), Some(json!({ "properties": { title_prop: { "title": rich(title) } } }))),
-            Kind::Database => self.send("PATCH", &format!("databases/{page}"), Some(json!({ "title": rich(title) }))),
+            Kind::Page => self.send(
+                "PATCH",
+                &format!("pages/{page}"),
+                Some(json!({ "properties": { title_prop: { "title": rich(title) } } })),
+            ),
+            Kind::Database => self.send(
+                "PATCH",
+                &format!("databases/{page}"),
+                Some(json!({ "title": rich(title) })),
+            ),
         }
         .map(drop)
     }
@@ -786,11 +992,16 @@ impl Client {
             Kind::Page => format!("pages/{page}"),
             Kind::Database => format!("databases/{page}"),
         };
-        self.send("PATCH", &path, Some(json!({ "archived": true }))).map(drop)
+        self.send("PATCH", &path, Some(json!({ "archived": true })))
+            .map(drop)
     }
 
     pub fn comments(&self, page: &str) -> Result<Vec<Comment>, String> {
-        let v = self.send("GET", &format!("comments?block_id={page}&page_size=100"), None)?;
+        let v = self.send(
+            "GET",
+            &format!("comments?block_id={page}&page_size=100"),
+            None,
+        )?;
         Ok(v["results"]
             .as_array()
             .into_iter()
@@ -798,14 +1009,28 @@ impl Client {
             .map(|c| Comment {
                 id: c["id"].as_str().unwrap_or_default().to_owned(),
                 text: Text::parse(&c["rich_text"]),
-                when: c["created_time"].as_str().map(pretty_date).unwrap_or_default(),
+                when: c["created_time"]
+                    .as_str()
+                    .map(pretty_date)
+                    .unwrap_or_default(),
             })
             .collect())
     }
 
     pub fn add_comment(&self, page: &str, text: &str) -> Result<Comment, String> {
-        let c = self.send("POST", "comments", Some(json!({ "parent": { "page_id": page }, "rich_text": rich(text) })))?;
-        Ok(Comment { id: c["id"].as_str().unwrap_or_default().to_owned(), text: Text::parse(&c["rich_text"]), when: c["created_time"].as_str().map(pretty_date).unwrap_or_default() })
+        let c = self.send(
+            "POST",
+            "comments",
+            Some(json!({ "parent": { "page_id": page }, "rich_text": rich(text) })),
+        )?;
+        Ok(Comment {
+            id: c["id"].as_str().unwrap_or_default().to_owned(),
+            text: Text::parse(&c["rich_text"]),
+            when: c["created_time"]
+                .as_str()
+                .map(pretty_date)
+                .unwrap_or_default(),
+        })
     }
 
     /// The bytes behind a file URL (Notion's signed S3 links or an external image).
@@ -814,7 +1039,11 @@ impl Client {
         if res.status().as_u16() >= 400 {
             return Err(format!("The image answered {}.", res.status().as_u16()));
         }
-        res.body_mut().with_config().limit(32 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())
+        res.body_mut()
+            .with_config()
+            .limit(32 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -835,7 +1064,11 @@ pub struct NewBlock {
 
 impl NewBlock {
     pub fn paragraph(text: impl Into<String>) -> NewBlock {
-        NewBlock { kind: "paragraph", text: text.into(), checked: false }
+        NewBlock {
+            kind: "paragraph",
+            text: text.into(),
+            checked: false,
+        }
     }
 
     /// Reads Notion's Markdown shortcuts at the start of a line: "# ", "## ", "### ", "- ",
@@ -857,11 +1090,19 @@ impl NewBlock {
             ("``` ", "code", false),
         ];
         if line.trim() == "---" {
-            return NewBlock { kind: "divider", text: String::new(), checked: false };
+            return NewBlock {
+                kind: "divider",
+                text: String::new(),
+                checked: false,
+            };
         }
         for (prefix, kind, checked) in shortcuts {
             if let Some(rest) = line.strip_prefix(prefix) {
-                return NewBlock { kind, text: rest.to_owned(), checked };
+                return NewBlock {
+                    kind,
+                    text: rest.to_owned(),
+                    checked,
+                };
             }
         }
         NewBlock::paragraph(line)
@@ -871,16 +1112,37 @@ impl NewBlock {
     pub fn local(&self, id: impl Into<String>) -> Block {
         let t = Text::plain(self.text.clone());
         let kind = match self.kind {
-            "heading_1" => BlockKind::Heading { level: 1, text: t, toggle: false },
-            "heading_2" => BlockKind::Heading { level: 2, text: t, toggle: false },
-            "heading_3" => BlockKind::Heading { level: 3, text: t, toggle: false },
+            "heading_1" => BlockKind::Heading {
+                level: 1,
+                text: t,
+                toggle: false,
+            },
+            "heading_2" => BlockKind::Heading {
+                level: 2,
+                text: t,
+                toggle: false,
+            },
+            "heading_3" => BlockKind::Heading {
+                level: 3,
+                text: t,
+                toggle: false,
+            },
             "bulleted_list_item" => BlockKind::Bulleted(t),
             "numbered_list_item" => BlockKind::Numbered(t),
-            "to_do" => BlockKind::Todo { text: t, checked: self.checked },
+            "to_do" => BlockKind::Todo {
+                text: t,
+                checked: self.checked,
+            },
             "toggle" => BlockKind::Toggle(t),
             "quote" => BlockKind::Quote(t),
-            "callout" => BlockKind::Callout { icon: Icon::Emoji("💡".into()), text: t },
-            "code" => BlockKind::Code { code: self.text.clone(), language: "plain text".into() },
+            "callout" => BlockKind::Callout {
+                icon: Icon::Emoji("💡".into()),
+                text: t,
+            },
+            "code" => BlockKind::Code {
+                code: self.text.clone(),
+                language: "plain text".into(),
+            },
             "divider" => BlockKind::Divider,
             _ => BlockKind::Paragraph(t),
         };
@@ -933,23 +1195,55 @@ mod tests {
 
     #[test]
     fn blocks_parse_from_the_api_shape() {
-        let todo = Block::parse(&json!({ "id": "b1", "type": "to_do", "to_do": { "rich_text": [{ "plain_text": "Ship" }], "checked": true } }));
-        assert_eq!(todo.kind, BlockKind::Todo { text: Text::plain("Ship"), checked: true });
-        let h = Block::parse(&json!({ "id": "b2", "type": "heading_2", "heading_2": { "rich_text": [], "is_toggleable": true } }));
-        assert!(matches!(h.kind, BlockKind::Heading { level: 2, toggle: true, .. }));
+        let todo = Block::parse(
+            &json!({ "id": "b1", "type": "to_do", "to_do": { "rich_text": [{ "plain_text": "Ship" }], "checked": true } }),
+        );
+        assert_eq!(
+            todo.kind,
+            BlockKind::Todo {
+                text: Text::plain("Ship"),
+                checked: true
+            }
+        );
+        let h = Block::parse(
+            &json!({ "id": "b2", "type": "heading_2", "heading_2": { "rich_text": [], "is_toggleable": true } }),
+        );
+        assert!(matches!(
+            h.kind,
+            BlockKind::Heading {
+                level: 2,
+                toggle: true,
+                ..
+            }
+        ));
         let odd = Block::parse(&json!({ "id": "b3", "type": "breadcrumb", "breadcrumb": {} }));
         assert_eq!(odd.kind, BlockKind::Unsupported("breadcrumb".into()));
     }
 
     #[test]
     fn properties_read_as_one_line() {
-        assert_eq!(prop_text(&json!({ "type": "status", "status": { "name": "In progress" } })), "In progress");
-        assert_eq!(prop_text(&json!({ "type": "multi_select", "multi_select": [{ "name": "a" }, { "name": "b" }] })), "a, b");
-        assert_eq!(prop_text(&json!({ "type": "date", "date": { "start": "2026-12-10", "end": null } })), "Dec 10, 2026");
+        assert_eq!(
+            prop_text(&json!({ "type": "status", "status": { "name": "In progress" } })),
+            "In progress"
+        );
+        assert_eq!(
+            prop_text(
+                &json!({ "type": "multi_select", "multi_select": [{ "name": "a" }, { "name": "b" }] })
+            ),
+            "a, b"
+        );
+        assert_eq!(
+            prop_text(&json!({ "type": "date", "date": { "start": "2026-12-10", "end": null } })),
+            "Dec 10, 2026"
+        );
         assert_eq!(prop_text(&json!({ "type": "number", "number": 3.0 })), "3");
-        let status = prop_cell(&json!({ "type": "status", "status": { "name": "Done", "color": "green" } }));
+        let status =
+            prop_cell(&json!({ "type": "status", "status": { "name": "Done", "color": "green" } }));
         assert_eq!(status.tint, Some(Tint::Green));
-        assert_eq!(prop_cell(&json!({ "type": "checkbox", "checkbox": true })).check, Some(true));
+        assert_eq!(
+            prop_cell(&json!({ "type": "checkbox", "checkbox": true })).check,
+            Some(true)
+        );
     }
 
     #[test]
@@ -957,9 +1251,15 @@ mod tests {
         assert_eq!(NewBlock::from_markdown("# Title").kind, "heading_1");
         assert_eq!(NewBlock::from_markdown("## Sub").text, "Sub");
         let todo = NewBlock::from_markdown("[x] Done");
-        assert_eq!((todo.kind, todo.checked, todo.text.as_str()), ("to_do", true, "Done"));
+        assert_eq!(
+            (todo.kind, todo.checked, todo.text.as_str()),
+            ("to_do", true, "Done")
+        );
         assert_eq!(NewBlock::from_markdown("- item").kind, "bulleted_list_item");
-        assert_eq!(NewBlock::from_markdown("1. first").kind, "numbered_list_item");
+        assert_eq!(
+            NewBlock::from_markdown("1. first").kind,
+            "numbered_list_item"
+        );
         assert_eq!(NewBlock::from_markdown("> said").kind, "quote");
         assert_eq!(NewBlock::from_markdown("---").kind, "divider");
         assert_eq!(NewBlock::from_markdown("#hashtag").kind, "paragraph");

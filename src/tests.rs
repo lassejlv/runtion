@@ -3,11 +3,15 @@
 use super::*;
 use rune::{Env, Key, Mods, Runtime};
 
-
 const SIZE: (f32, f32) = (1180.0, 760.0);
 
 fn runtime() -> Runtime<App> {
-    let mut rt = app(AppSpec { init: App::demo, setup: None, ..spec() }).headless_runtime(SIZE, Env::new(true, 2.0));
+    let mut rt = app(AppSpec {
+        init: App::demo,
+        setup: None,
+        ..spec()
+    })
+    .headless_runtime(SIZE, Env::new(true, 2.0));
     rt.frame(0.0);
     settle(&mut rt);
     rt
@@ -20,7 +24,9 @@ fn settle(rt: &mut Runtime<App>) {
 }
 
 fn tap(rt: &mut Runtime<App>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key:?}"));
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("no element keyed {key:?}"));
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
     rt.pointer_down(x, y);
@@ -30,14 +36,26 @@ fn tap(rt: &mut Runtime<App>, key: &str) {
 }
 
 fn press(rt: &mut Runtime<App>, key: Key, cmd: bool) {
-    rt.key(KeyEvent { key, mods: Mods { cmd, ctrl: cmd && !cfg!(target_os = "macos"), ..Mods::default() } });
+    rt.key(KeyEvent {
+        key,
+        mods: Mods {
+            cmd,
+            ctrl: cmd && !cfg!(target_os = "macos"),
+            ..Mods::default()
+        },
+    });
     settle(rt);
 }
 
 fn todo_checked(rt: &Runtime<App>, block: &str) -> bool {
     let doc = rt.state.docs.get("home").expect("home is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else { panic!("home is a page") };
-    blocks.iter().find(|b| b.id == block).is_some_and(|b| matches!(b.kind, BlockKind::Todo { checked: true, .. }))
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("home is a page")
+    };
+    blocks
+        .iter()
+        .find(|b| b.id == block)
+        .is_some_and(|b| matches!(b.kind, BlockKind::Todo { checked: true, .. }))
 }
 
 #[test]
@@ -45,7 +63,10 @@ fn the_sidebar_opens_pages_and_back_returns() {
     let mut rt = runtime();
     tap(&mut rt, "nav-reading");
     assert_eq!(rt.state.current.as_deref(), Some("reading"));
-    assert!(rt.find("doc-reading").is_some(), "the reading list is drawn");
+    assert!(
+        rt.find("doc-reading").is_some(),
+        "the reading list is drawn"
+    );
     tap(&mut rt, "back");
     assert_eq!(rt.state.current.as_deref(), Some("home"));
     press(&mut rt, Key::Command(']'), true);
@@ -57,8 +78,15 @@ fn the_disclosure_shows_and_hides_subpages() {
     let mut rt = runtime();
     assert!(rt.find("nav-trip-packing").is_none());
     tap(&mut rt, "nav-trip/disclosure");
-    assert!(rt.find("nav-trip-packing").is_some(), "the subpage row appears");
-    assert_eq!(rt.state.current.as_deref(), Some("home"), "expanding doesn't open the page");
+    assert!(
+        rt.find("nav-trip-packing").is_some(),
+        "the subpage row appears"
+    );
+    assert_eq!(
+        rt.state.current.as_deref(),
+        Some("home"),
+        "expanding doesn't open the page"
+    );
 }
 
 #[test]
@@ -74,22 +102,37 @@ fn a_checkbox_ticks_its_own_todo() {
 fn plain_text_edits_in_place_and_return_saves_it() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t3/text");
-    assert_eq!(rt.state.editing.as_ref().map(|e| e.block.as_str()), Some("h-t3"));
+    assert_eq!(
+        rt.state.editing.as_ref().map(|e| e.block.as_str()),
+        Some("h-t3")
+    );
     rt.paste(" today");
     settle(&mut rt);
     press(&mut rt, Key::Enter, false);
     assert!(rt.state.editing.is_none());
     let doc = rt.state.docs.get("home").expect("home is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else { panic!("home is a page") };
-    let t = blocks.iter().find(|b| b.id == "h-t3").and_then(|b| b.kind.text()).map(notion::Text::to_plain);
-    assert_eq!(t.as_deref(), Some("Reply to the thread about the Linux build today"));
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("home is a page")
+    };
+    let t = blocks
+        .iter()
+        .find(|b| b.id == "h-t3")
+        .and_then(|b| b.kind.text())
+        .map(notion::Text::to_plain);
+    assert_eq!(
+        t.as_deref(),
+        Some("Reply to the thread about the Linux build today")
+    );
 }
 
 #[test]
 fn styled_text_stays_read_only() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-p1/text");
-    assert!(rt.state.editing.is_none(), "bold and italic runs would be lost as plain text");
+    assert!(
+        rt.state.editing.is_none(),
+        "bold and italic runs would be lost as plain text"
+    );
 }
 
 #[test]
@@ -101,8 +144,17 @@ fn the_last_line_appends_a_paragraph() {
     settle(&mut rt);
     press(&mut rt, Key::Enter, false);
     let doc = rt.state.docs.get("recipes").expect("recipes is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else { panic!("recipes is a page") };
-    assert_eq!(blocks.last().and_then(|b| b.kind.text()).map(notion::Text::to_plain).as_deref(), Some("Carbonara, no cream"));
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("recipes is a page")
+    };
+    assert_eq!(
+        blocks
+            .last()
+            .and_then(|b| b.kind.text())
+            .map(notion::Text::to_plain)
+            .as_deref(),
+        Some("Carbonara, no cream")
+    );
     assert!(rt.state.draft.text.is_empty());
 }
 
@@ -113,11 +165,17 @@ fn search_finds_a_page_and_return_opens_it() {
     assert!(rt.state.palette.is_some());
     rt.paste("pack");
     settle(&mut rt);
-    assert!(rt.find("palette-trip-packing").is_some(), "the subpage is found by title");
+    assert!(
+        rt.find("palette-trip-packing").is_some(),
+        "the subpage is found by title"
+    );
     press(&mut rt, Key::Enter, false);
     assert!(rt.state.palette.is_none());
     assert_eq!(rt.state.current.as_deref(), Some("trip-packing"));
-    assert!(rt.state.expanded.contains("trip"), "the sidebar opens down to it");
+    assert!(
+        rt.state.expanded.contains("trip"),
+        "the sidebar opens down to it"
+    );
 }
 
 #[test]
@@ -130,7 +188,12 @@ fn arrow_keys_move_through_search_results() {
     press(&mut rt, Key::Down, false);
     press(&mut rt, Key::Enter, false);
     assert_ne!(rt.state.current.as_deref(), Some(first.as_str()));
-    assert!(rt.state.current.as_deref().is_some_and(|c| c.starts_with("journal-dec")));
+    assert!(
+        rt.state
+            .current
+            .as_deref()
+            .is_some_and(|c| c.starts_with("journal-dec"))
+    );
 }
 
 #[test]
@@ -143,7 +206,12 @@ fn a_toggle_reveals_its_children() {
 
 #[test]
 fn child_page_links_open_the_page() {
-    let mut rt = app(AppSpec { init: App::demo, setup: None, ..spec() }).headless_runtime((1180.0, 1800.0), Env::new(true, 2.0));
+    let mut rt = app(AppSpec {
+        init: App::demo,
+        setup: None,
+        ..spec()
+    })
+    .headless_runtime((1180.0, 1800.0), Env::new(true, 2.0));
     rt.frame(0.0);
     settle(&mut rt);
     tap(&mut rt, "b-reading");
@@ -156,12 +224,21 @@ fn a_database_lists_its_rows() {
     tap(&mut rt, "nav-roadmap");
     assert!(rt.find("db-rows").is_some());
     let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("Offline cache"), "rows reach assistive technology");
+    assert!(
+        tree.contains("Offline cache"),
+        "rows reach assistive technology"
+    );
     tap(&mut rt, "row-r3");
     assert_eq!(rt.state.current.as_deref(), Some("r3"));
-    assert!(rt.find("props").is_some(), "a row opens with its properties");
+    assert!(
+        rt.find("props").is_some(),
+        "a row opens with its properties"
+    );
     let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("Write the plan here"), "the row's page is drawn");
+    assert!(
+        tree.contains("Write the plan here"),
+        "the row's page is drawn"
+    );
 }
 
 #[test]
@@ -187,7 +264,10 @@ fn icon_only_controls_are_named() {
 fn notion_links_resolve_to_page_ids() {
     let id = "3bca9ee1f50680c5adcad3cb3b8a9ee1";
     assert_eq!(notion_page_id(&format!("/Dag-5-{id}")).as_deref(), Some(id));
-    assert_eq!(notion_page_id(&format!("https://www.notion.so/{id}?pvs=4")).as_deref(), Some(id));
+    assert_eq!(
+        notion_page_id(&format!("https://www.notion.so/{id}?pvs=4")).as_deref(),
+        Some(id)
+    );
     assert_eq!(notion_page_id("https://www.youtube.com/watch?v=abc"), None);
     assert_eq!(notion_page_id("https://www.notion.so"), None);
 }
@@ -202,9 +282,17 @@ fn return_in_a_block_opens_a_line_below_it() {
     settle(&mut rt);
     press(&mut rt, Key::Enter, false);
     let doc = rt.state.docs.get("home").expect("home is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else { panic!("home is a page") };
-    let i = blocks.iter().position(|b| b.id == "h-t2").expect("the block is still there");
-    assert!(matches!(&blocks[i + 1].kind, BlockKind::Todo { text, checked: false } if text.to_plain() == "Book the venue"), "a to-do lands right below");
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("home is a page")
+    };
+    let i = blocks
+        .iter()
+        .position(|b| b.id == "h-t2")
+        .expect("the block is still there");
+    assert!(
+        matches!(&blocks[i + 1].kind, BlockKind::Todo { text, checked: false } if text.to_plain() == "Book the venue"),
+        "a to-do lands right below"
+    );
 }
 
 #[test]
@@ -218,8 +306,13 @@ fn markdown_shortcuts_make_headings_and_lists() {
         press(&mut rt, Key::Enter, false);
     }
     let doc = rt.state.docs.get("recipes").expect("recipes is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else { panic!("recipes is a page") };
-    assert!(matches!(&blocks[0].kind, BlockKind::Heading { level: 1, .. }));
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("recipes is a page")
+    };
+    assert!(matches!(
+        &blocks[0].kind,
+        BlockKind::Heading { level: 1, .. }
+    ));
     assert!(matches!(&blocks[1].kind, BlockKind::Bulleted(t) if t.to_plain() == "Salt the water"));
 }
 
@@ -230,7 +323,9 @@ fn turn_into_and_delete_change_the_page() {
     rt.state.delete_block("h-q");
     rt.frame(1.0 / 60.0);
     let doc = rt.state.docs.get("home").expect("home is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else { panic!("home is a page") };
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("home is a page")
+    };
     assert!(blocks.iter().any(|b| matches!(&b.kind, BlockKind::Heading { level: 2, text, .. } if text.to_plain().starts_with("Reply to the thread"))));
     assert!(!blocks.iter().any(|b| b.id == "h-q"));
 }
@@ -245,8 +340,14 @@ fn new_page_opens_with_its_title_ready_and_lands_in_the_tree() {
     settle(&mut rt);
     press(&mut rt, Key::Enter, false);
     let id = rt.state.current.clone().expect("the new page is open");
-    assert_eq!(rt.state.item(&id).map(|i| i.title.as_str()), Some("December 11"));
-    assert!(rt.find(&format!("nav-{id}")).is_some(), "the sidebar shows it under Journal");
+    assert_eq!(
+        rt.state.item(&id).map(|i| i.title.as_str()),
+        Some("December 11")
+    );
+    assert!(
+        rt.find(&format!("nav-{id}")).is_some(),
+        "the sidebar shows it under Journal"
+    );
 }
 
 #[test]
@@ -269,10 +370,21 @@ fn the_database_filters_and_sorts() {
         _ => panic!("roadmap is a database"),
     };
     let names = |v: Vec<&notion::Row>| v.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
-    assert_eq!(names(database::visible_rows(&rows, "progress", None)), ["Offline cache", "Inline editing"]);
+    assert_eq!(
+        names(database::visible_rows(&rows, "progress", None)),
+        ["Offline cache", "Inline editing"]
+    );
     let by_due = names(database::visible_rows(&rows, "", Some((3, true))));
-    assert_eq!(by_due.first().map(String::as_str), Some("Image blocks"), "an empty date sorts first");
-    assert_eq!(by_due.last().map(String::as_str), Some("Database filters"), "Jan 8, 2027 is after Dec 20, 2026");
+    assert_eq!(
+        by_due.first().map(String::as_str),
+        Some("Image blocks"),
+        "an empty date sorts first"
+    );
+    assert_eq!(
+        by_due.last().map(String::as_str),
+        Some("Database filters"),
+        "Jan 8, 2027 is after Dec 20, 2026"
+    );
 }
 
 #[test]
@@ -286,7 +398,10 @@ fn comments_show_and_a_new_one_is_added() {
     settle(&mut rt);
     press(&mut rt, Key::Enter, false);
     match rt.state.comments.get("home") {
-        Some(Comments::Ready(list)) => assert_eq!(list.last().map(|c| c.text.to_plain()).as_deref(), Some("Looks good")),
+        Some(Comments::Ready(list)) => assert_eq!(
+            list.last().map(|c| c.text.to_plain()).as_deref(),
+            Some("Looks good")
+        ),
         _ => panic!("comments are loaded"),
     }
 }
@@ -300,31 +415,54 @@ fn live_writes_round_trip() {
     let token = App::token().expect("NOTION_TOKEN");
     let c = Client::new(token);
     let items = c.workspace().expect("the workspace loads");
-    let host = items.iter().find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace).expect("a top-level page to write under");
-    let page = c.create_page(&Parent::Page(host.id.clone()), "title", "Runtion write test").expect("a page is made");
+    let host = items
+        .iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(
+            &Parent::Page(host.id.clone()),
+            "title",
+            "Runtion write test",
+        )
+        .expect("a page is made");
     let result = (|| -> Result<(), String> {
         let h = c.append(&page.id, &NewBlock::from_markdown("# Heading"), None)?;
         let todo = c.append(&page.id, &NewBlock::from_markdown("[] A to-do"), None)?;
         let mid = c.append(&page.id, &NewBlock::paragraph("Between"), Some(&h.id))?;
         c.set_checked(&todo.id, true)?;
         c.set_text(&mid.id, "paragraph", "Between, edited")?;
-        let quote = c.append(&page.id, &NewBlock { kind: "quote", text: "Between, edited".into(), checked: false }, Some(&mid.id))?;
+        let quote = c.append(
+            &page.id,
+            &NewBlock {
+                kind: "quote",
+                text: "Between, edited".into(),
+                checked: false,
+            },
+            Some(&mid.id),
+        )?;
         c.delete_block(&mid.id)?;
         c.set_title(&page.id, Kind::Page, "title", "Runtion write test, renamed")?;
         let doc = c.open(&page.id, Kind::Page)?;
-        let notion::Body::Page { blocks, .. } = &doc.body else { return Err("not a page".into()) };
+        let notion::Body::Page { blocks, .. } = &doc.body else {
+            return Err("not a page".into());
+        };
         let kinds: Vec<&str> = blocks.iter().filter_map(|b| b.kind.api_name()).collect();
         eprintln!("blocks: {kinds:?}, title: {}", doc.title);
         assert_eq!(doc.title, "Runtion write test, renamed");
         assert_eq!(kinds, ["heading_1", "quote", "to_do"]);
         assert!(blocks.iter().any(|b| b.id == quote.id));
-        assert!(matches!(blocks[2].kind, BlockKind::Todo { checked: true, .. }));
+        assert!(matches!(
+            blocks[2].kind,
+            BlockKind::Todo { checked: true, .. }
+        ));
         match c.add_comment(&page.id, "From the test") {
             Ok(_) => eprintln!("comments: {} on the page", c.comments(&page.id)?.len()),
             Err(e) => eprintln!("comments unavailable: {e}"),
         }
         Ok(())
     })();
-    c.trash(&page.id, Kind::Page).expect("the test page goes to the trash");
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
     result.expect("every write lands");
 }

@@ -1,7 +1,10 @@
 //! A small built-in workspace: what the app shows without a token, and what scenes and tests
 //! render, so every render is the same on every machine.
 
-use crate::notion::{Block, BlockKind as K, Body, Cell, Column, Comment, Doc, Icon, Item, Kind, Parent, Row, Run, Text, Tint};
+use crate::notion::{
+    Block, BlockKind as K, Body, Cell, Column, Comment, Doc, Icon, Item, Kind, Parent, Row, Run,
+    Text, Tint,
+};
 
 fn item(id: &str, kind: Kind, title: &str, icon: Option<&str>, parent: Parent) -> Item {
     Item {
@@ -29,7 +32,13 @@ pub fn items() -> Vec<Item> {
         item("trip-packing", P, "Packing", Some("🎒"), under("trip")),
         item("recipes", P, "Recipes", Some("🍝"), top()),
     ];
-    for (id, title) in [("r1", "Native Notion client"), ("r2", "Offline cache"), ("r3", "Inline editing"), ("r4", "Database filters"), ("r5", "Image blocks")] {
+    for (id, title) in [
+        ("r1", "Native Notion client"),
+        ("r2", "Offline cache"),
+        ("r3", "Inline editing"),
+        ("r4", "Database filters"),
+        ("r5", "Image blocks"),
+    ] {
         v.push(item(id, P, title, None, Parent::Database("roadmap".into())));
     }
     v
@@ -44,7 +53,10 @@ fn runs(parts: &[(&str, &str)]) -> Text {
         parts
             .iter()
             .map(|(style, s)| {
-                let mut r = Run { text: (*s).into(), ..Run::default() };
+                let mut r = Run {
+                    text: (*s).into(),
+                    ..Run::default()
+                };
                 for flag in style.split(',') {
                     match flag {
                         "b" => r.bold = true,
@@ -77,7 +89,10 @@ fn page(id: &str, title: &str, icon: Option<&str>, blocks: Vec<Block>) -> Doc {
         url: format!("https://www.notion.so/{id}"),
         cover: None,
         title_prop: "title".into(),
-        body: Body::Page { props: Vec::new(), blocks },
+        body: Body::Page {
+            props: Vec::new(),
+            blocks,
+        },
     }
 }
 
@@ -192,12 +207,26 @@ fn status_cell(status: &str) -> Cell {
         "In progress" => Tint::Blue,
         _ => Tint::Gray,
     };
-    Cell { text: status.into(), tint: Some(tint), check: None }
+    Cell {
+        text: status.into(),
+        tint: Some(tint),
+        check: None,
+    }
 }
 
 pub fn comments() -> Vec<Comment> {
     vec![
-        Comment { id: "c1".into(), text: Text::plain("Can we ship the Linux build first? Most of the replies asked for it."), when: "Dec 9, 2026".into() },
-        Comment { id: "c2".into(), text: Text::plain("Yes. Windows and macOS follow on Friday."), when: "Dec 10, 2026".into() },
+        Comment {
+            id: "c1".into(),
+            text: Text::plain(
+                "Can we ship the Linux build first? Most of the replies asked for it.",
+            ),
+            when: "Dec 9, 2026".into(),
+        },
+        Comment {
+            id: "c2".into(),
+            text: Text::plain("Yes. Windows and macOS follow on Friday."),
+            when: "Dec 10, 2026".into(),
+        },
     ]
 }

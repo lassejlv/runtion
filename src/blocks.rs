@@ -1,0 +1,531 @@
+//! A page: its cover, icon, title and properties, then its blocks, then the line that adds more.
+
+use rune::text::{Link, Span};
+use rune::tok::TextStyle;
+use rune::{Color, Cursor, El, SurfaceFit, Tx, col, el, icon, rich, row, spacer, text, text_input};
+use rune_kit::{Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, Placement, Spinner, context_menu};
+
+use crate::icons;
+use crate::notion::{Block, BlockKind, Body, Doc, Icon as PageIcon, Kind, Text};
+use crate::view::{Look, block_menu_items, page_icon, reading_column_with};
+use crate::{App, MenuAt};
+
+const HANDLE_W: f32 = 28.0;
+
+pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
+    let k = &look.k;
+    let Body::Page { props, blocks } = &d.body else { return el() };
+    let mut c = col().key(format!("doc-{}", d.id)).w_full().gap(2.0).child(header(s, d, Kind::Page, look));
+    if !props.is_empty() {
+        let mut list = col().key("props").w_full().gap(2.0).pb(14.0).mb(10.0).border_sides([0.0, 0.0, 1.0, 0.0], look.line());
+        for (name, value) in props {
+            list = list.child(
+                row()
+                    .key(format!("prop-{name}"))
+                    .w_full()
+                    .h(32.0)
+                    .gap(12.0)
+                    .center_y()
+                    .child(text(name.clone()).font(look.style(14.0, 20.0, 400.0)).color(look.muted()).truncate().w(160.0).shrink_by(0.0))
+                    .child(row().grow(1.0).min_w(0.0).child(cell(value, look))),
+            );
+        }
+        c = c.child(list);
+    }
+    let mut list = col().key("blocks").w_full().gap(2.0);
+    for (i, b) in blocks.iter().enumerate() {
+        let number = numbering(blocks, i);
+        list = list.child(top_level(s, b, number, i == 0, look, layer));
+        if s.draft_after.as_deref() == Some(b.id.as_str()) {
+            list = list.child(draft(s, look, false));
+        }
+    }
+    c = c.child(list);
+    if s.draft_after.is_none() {
+        c = c.child(draft(s, look, blocks.is_empty()));
+    }
+    let at = match &s.menu {
+        Some(MenuAt::Block(_, p)) => Some(*p),
+        _ => None,
+    };
+    let mut menu = context_menu("block-menu", c, at).on_close(|s: &mut App| {
+        s.menu = None;
+        s.submenu = false;
+    });
+    if let Some(MenuAt::Block(id, _)) = &s.menu {
+        for item in block_menu_items(s, id) {
+            menu = menu.item(item);
+        }
+    }
+    let c = menu.min_width(200.0).build(k, layer);
+    let band = d.cover.as_ref().map(|url| cover(s, url, look));
+    reading_column_with(band, c)
+}
+
+fn numbering(blocks: &[Block], i: usize) -> usize {
+    if !matches!(blocks[i].kind, BlockKind::Numbered(_)) {
+        return 0;
+    }
+    blocks[..=i].iter().rev().take_while(|b| matches!(b.kind, BlockKind::Numbered(_))).count()
+}
+
+fn cover(s: &App, url: &str, look: &Look) -> El {
+    let band = el().key("cover").w_full().h(200.0).mb(-12.0);
+    match s.images.get(url) {
+        Some(Ok(img)) if img.is_ready() && img.error().is_none() => band.pixels_fit(img.pixels(), SurfaceFit::Fill),
+        _ => band.fill(look.wash()),
+    }
+}
+
+/// A value from a property or a database cell: a coloured pill, a tick, or plain text.
+pub fn cell(value: &crate::notion::Cell, look: &Look) -> El {
+    let style = look.style(14.0, 20.0, 400.0);
+    if let Some(on) = value.check {
+        let b = row().size(16.0, 16.0).radius(4.0).center();
+        return if on {
+            b.fill(look.fg(if look.dark { 0.9 } else { 0.85 })).child(icon(&icons::CHECK, 12.0).color(if look.dark { Color::BLACK } else { Color::WHITE }))
+        } else {
+            b.border(1.0, look.fg(0.3))
+        };
+    }
+    if value.text.trim().is_empty() {
+        return text("Empty").font(style).color(look.faint());
+    }
+    match value.tint {
+        Some(t) => row()
+            .h(22.0)
+            .px(8.0)
+            .radius(11.0)
+            .center_y()
+            .fill(look.tint(t).alpha(if look.dark { 0.18 } else { 0.14 }))
+            .min_w(0.0)
+            .child(text(value.text.clone()).font(look.style(13.0, 18.0, 500.0)).color(look.tint(t)).truncate()),
+        None => text(value.text.clone()).font(style).color(look.text()).truncate(),
+    }
+}
+
+fn header(s: &App, d: &Doc, kind: Kind, look: &Look) -> El {
+    let mut h = col().key("doc-header").w_full().gap(10.0).pb(10.0);
+    if let PageIcon::Emoji(_) = d.icon {
+        h = h.child(row().key("doc-icon").child(page_icon(&d.icon, kind, 44.0, look)));
+    }
+    let style = look.style(32.0, 40.0, 500.0);
+    if let Some(edit) = &s.title_edit {
+        return h.child(
+            text_input(edit, style)
+                .key("title-editor")
+                .w_full()
+                .single_line()
+                .color(look.fg(1.0))
+                .caret(look.fg(1.0), look.fg(0.18))
+                .placeholder("Untitled", look.fg(0.3))
+                .label("Page title")
+                .on_edit_opt(|s: &mut App| s.title_edit.as_mut())
+                .on_submit(|s: &mut App, _: &mut Tx| s.commit_title())
+                .on_escape(|s: &mut App, _: &mut Tx| s.cancel_title()),
+        );
+    }
+    let untitled = d.title.trim().is_empty();
+    let title = if untitled { "Untitled" } else { d.title.as_str() };
+    h.child(
+        text(title.to_owned())
+            .key("doc-title")
+            .font(style)
+            .color(look.fg(if untitled { 0.3 } else { 1.0 }))
+            .wrap()
+            .role("heading")
+            .cursor(Cursor::Text)
+            .on_press(|s: &mut App, tx: &mut Tx| s.start_title_edit(tx)),
+    )
+}
+
+pub fn database_header(s: &App, d: &Doc, look: &Look) -> El {
+    header(s, d, Kind::Database, look)
+}
+
+fn draft(s: &App, look: &Look, empty_page: bool) -> El {
+    let placeholder = if empty_page { "Start writing. # heading, - list, [] to-do, > quote" } else { "Write something…" };
+    text_input(&s.draft, look.body())
+        .key("draft")
+        .w_full()
+        .mt(2.0)
+        .py(3.0)
+        .single_line()
+        .placeholder(placeholder, look.faint())
+        .caret(look.fg(1.0), look.fg(0.18))
+        .color(look.text())
+        .label("New line")
+        .on_edit(|s: &mut App| &mut s.draft)
+        .on_submit(|s: &mut App, tx: &mut Tx| s.append_draft(tx))
+        .on_escape(|s: &mut App, _: &mut Tx| s.cancel_draft())
+}
+
+/// A page's own block, with the hover handle in the gutter that opens its menu.
+fn top_level(s: &App, b: &Block, number: usize, first: bool, look: &Look, layer: &mut Vec<El>) -> El {
+    let id = b.id.clone();
+    let hovered = s.hover_block.as_deref() == Some(b.id.as_str());
+    let open = s.menu == Some(MenuAt::Handle(b.id.clone()));
+    let handle = if hovered || open {
+        let mid = id.clone();
+        let button = IconButton::new(&icons::MORE_HORIZONTAL)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label("Block actions")
+            .expanded(open)
+            .on_press(move |s: &mut App| {
+                s.submenu = false;
+                s.menu = if open { None } else { Some(MenuAt::Handle(mid.clone())) };
+            })
+            .build(&look.k)
+            .key("handle");
+        let mut menu = Menu::new(format!("handle-menu-{}", b.id)).label("Block").trigger(button).open(open).placement(Placement::BottomStart).min_width(200.0).on_close(|s: &mut App| {
+            s.menu = None;
+            s.submenu = false;
+        });
+        if open {
+            for item in block_menu_items(s, &b.id) {
+                menu = menu.item(item);
+            }
+        }
+        menu.build(&look.k, layer)
+    } else {
+        el()
+    };
+    let hid = id.clone();
+    let mid = id.clone();
+    row()
+        .key(format!("b-{}", b.id))
+        .w_full()
+        .ml(-HANDLE_W)
+        .child(row().key("gutter").w(HANDLE_W).h(30.0).shrink_by(0.0).center().child(handle))
+        .child(col().grow(1.0).min_w(0.0).child(render_block(s, b, 0, number, first, look)))
+        .on_hover_change(move |s: &mut App, over: bool, tx: &mut Tx| {
+            if over {
+                s.hover_block = Some(hid.clone());
+            } else if s.hover_block.as_deref() == Some(hid.as_str()) {
+                s.hover_block = None;
+            } else {
+                tx.live_only();
+            }
+        })
+        .on_secondary_press(move |s: &mut App, at: rune::PointerPress, _: &mut Tx| {
+            s.submenu = false;
+            s.menu = Some(MenuAt::Block(mid.clone(), at));
+        })
+}
+
+pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
+    let mut content = String::new();
+    let mut spans = Vec::new();
+    let mut links = Vec::new();
+    for r in &t.0 {
+        let start = content.len();
+        content.push_str(&r.text);
+        let end = content.len();
+        if start == end {
+            continue;
+        }
+        let mut sp = Span::new(start, end);
+        let mut styled = false;
+        if r.bold {
+            sp = sp.bold();
+            styled = true;
+        }
+        if r.italic {
+            sp = sp.italic();
+            styled = true;
+        }
+        if r.code {
+            sp = sp.mono().size(style.size * 0.88).bg(look.fg(if look.dark { 0.09 } else { 0.06 }), 3.0);
+            styled = true;
+        }
+        if let Some(t) = r.color {
+            sp = sp.color(look.tint(t));
+            styled = true;
+        } else if r.strike {
+            sp = sp.color(look.faint());
+            styled = true;
+        }
+        if let Some(t) = r.background {
+            sp = sp.bg(look.tint(t).alpha(0.18), 2.0);
+            styled = true;
+        }
+        if r.underline || r.href.is_some() {
+            sp = sp.underline(look.fg(0.3));
+            styled = true;
+        }
+        if styled {
+            spans.push(sp);
+        }
+        if let Some(h) = &r.href {
+            links.push(Link::new(start..end, h.clone()).href(h.clone()));
+        }
+    }
+    let mut e = rich(content, spans).font(style).color(color);
+    let has_links = !links.is_empty();
+    for l in links {
+        e = e.link(l);
+    }
+    if has_links {
+        e = e.on_link(|s: &mut App, id: &str, tx: &mut Tx| s.follow_link(id, tx));
+    }
+    e
+}
+
+/// A block's text: editable in place when it is plain, selectable and read-only when styled.
+fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
+    if let Some(ed) = s.editing.as_ref().filter(|e| e.block == b.id) {
+        return text_input(&ed.edit, style)
+            .key("editor")
+            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .color(color)
+            .caret(look.fg(1.0), look.fg(0.18))
+            .placeholder("Empty", look.faint())
+            .label("Edit block")
+            .on_edit_opt(|s: &mut App| s.editing.as_mut().map(|e| &mut e.edit))
+            .on_submit(|s: &mut App, tx: &mut Tx| s.edit_return(tx))
+            .on_escape(|s: &mut App, _: &mut Tx| s.cancel_edit());
+    }
+    if t.is_simple() && b.kind.api_name().is_some() {
+        let id = b.id.clone();
+        let shown = if t.is_empty() { Text::plain(" ") } else { t.clone() };
+        return rich_text(&shown, style, color, look)
+            .key("text")
+            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .cursor(Cursor::Text)
+            .on_press(move |s: &mut App, tx: &mut Tx| s.start_edit(&id, tx));
+    }
+    rich_text(t, style, color, look).key("text").w_full().grow(1.0).min_w(0.0).selectable(true)
+}
+
+fn render_blocks(s: &App, blocks: &[Block], depth: u8, look: &Look) -> Vec<El> {
+    blocks.iter().enumerate().map(|(i, b)| render_block(s, b, depth, numbering(blocks, i), i == 0, look).key(format!("b-{}", b.id))).collect()
+}
+
+fn children(s: &App, b: &Block, depth: u8, look: &Look) -> Option<El> {
+    (!b.children.is_empty()).then(|| col().key("children").w_full().gap(2.0).children(render_blocks(s, &b.children, depth + 1, look)))
+}
+
+fn marker(content: El) -> El {
+    row().w(24.0).h(24.0).shrink_by(0.0).center().child(content)
+}
+
+fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look: &Look) -> El {
+    let k = &look.k;
+    let body = look.body();
+    let item_row = |lead: El, t: &Text, color: Color| {
+        let mut content = col().grow(1.0).min_w(0.0).gap(2.0).child(block_text(s, b, t, body, color, look));
+        if let Some(c) = children(s, b, depth, look) {
+            content = content.child(c);
+        }
+        row().w_full().gap(2.0).child(lead).child(content)
+    };
+    match &b.kind {
+        BlockKind::Paragraph(t) => {
+            let mut c = col().w_full().py(3.0).child(block_text(s, b, t, body, look.text(), look));
+            if let Some(ch) = children(s, b, depth, look) {
+                c = c.child(ch.pl(24.0));
+            }
+            c
+        }
+        BlockKind::Heading { level, text: t, toggle } => {
+            let (style, top) = match level {
+                1 => (look.style(26.0, 34.0, 500.0), 26.0),
+                2 => (look.style(21.0, 28.0, 500.0), 18.0),
+                _ => (look.style(17.0, 24.0, 500.0), 12.0),
+            };
+            let top = if first && depth == 0 { 0.0 } else { top };
+            let heading = block_text(s, b, t, style, look.fg(1.0), look).role("heading");
+            if *toggle {
+                let open = s.open_toggles.contains(&b.id);
+                let mut c = col().w_full().pt(top).pb(2.0).child(row().w_full().gap(2.0).center_y().child(marker(disclosure(b, open, look))).child(heading));
+                if open && let Some(ch) = children(s, b, depth, look) {
+                    c = c.child(ch.pl(26.0));
+                }
+                c
+            } else {
+                col().w_full().pt(top).pb(2.0).child(heading)
+            }
+        }
+        BlockKind::Bulleted(t) => {
+            let glyph = ["•", "◦", "▪"][usize::from(depth % 3)];
+            item_row(marker(text(glyph).font(look.style(17.0, 24.0, 400.0)).color(look.text())), t, look.text()).py(1.0)
+        }
+        BlockKind::Numbered(t) => item_row(marker(text(format!("{number}.")).font(body).color(look.text())), t, look.text()).py(1.0),
+        BlockKind::Todo { text: t, checked } => {
+            let id = b.id.clone();
+            let checked = *checked;
+            let check = Checkbox::new(checked).label(t.to_plain()).hide_label().on_toggle(move |s: &mut App| s.set_checked(&id, !checked)).build(k).key("check");
+            item_row(marker(check), t, if checked { look.faint() } else { look.text() }).py(1.0)
+        }
+        BlockKind::Toggle(t) => {
+            let open = s.open_toggles.contains(&b.id);
+            let mut content = col().grow(1.0).min_w(0.0).gap(2.0).child(block_text(s, b, t, body, look.text(), look));
+            if open {
+                content = match children(s, b, depth, look) {
+                    Some(c) => content.child(c),
+                    None => content.child(text("Empty toggle").font(body).color(look.faint())),
+                };
+            }
+            row().w_full().gap(2.0).py(1.0).child(marker(disclosure(b, open, look))).child(content)
+        }
+        BlockKind::Quote(t) => {
+            let mut content = col().grow(1.0).min_w(0.0).gap(2.0).pl(14.0).child(block_text(s, b, t, look.style(16.0, 26.0, 400.0), look.text(), look));
+            if let Some(c) = children(s, b, depth, look) {
+                content = content.child(c);
+            }
+            row().w_full().my(4.0).child(el().key("bar").w(3.0).radius(1.5).fill(look.fg(0.8)).shrink_by(0.0)).child(content)
+        }
+        BlockKind::Callout { icon: ic, text: t } => {
+            let mut content = col().grow(1.0).min_w(0.0).gap(2.0).child(block_text(s, b, t, body, look.text(), look));
+            if let Some(c) = children(s, b, depth, look) {
+                content = content.child(c);
+            }
+            let lead = match ic {
+                PageIcon::Emoji(e) => text(e.clone()).font(look.style(18.0, 24.0, 400.0)),
+                PageIcon::None => icon(&icons::INFO, 18.0).color(look.muted()),
+            };
+            row().w_full().my(4.0).padding(16.0).gap(12.0).radius(14.0).continuous_corners().fill(look.wash()).child(row().key("lead").h(24.0).center_y().child(lead)).child(content)
+        }
+        BlockKind::Code { code, language } => {
+            let copied = s.copied.as_deref() == Some(b.id.as_str());
+            let id = b.id.clone();
+            let code_text = code.clone();
+            let copy = text(if copied { "Copied" } else { "Copy" })
+                .key("copy")
+                .font(k.ty.small)
+                .color(if copied { look.text() } else { look.muted() })
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("Copy code")
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    tx.copy(&code_text);
+                    s.copied = Some(id.clone());
+                    s.copied_until = tx.clock() + 1.5;
+                    tx.wake_after(std::time::Duration::from_millis(1500));
+                });
+            col()
+                .w_full()
+                .my(4.0)
+                .radius(14.0)
+                .continuous_corners()
+                .fill(look.wash())
+                .child(row().key("code-bar").w_full().px(16.0).pt(10.0).center_y().child(text(language.clone()).font(k.ty.small).color(look.faint())).child(spacer()).child(copy))
+                .child(text(code.clone()).key("code").font(look.mono()).color(look.text()).wrap().selectable(true).px(16.0).pt(6.0).pb(14.0))
+        }
+        BlockKind::Divider => col().w_full().py(10.0).child(el().w_full().h(1.0).fill(look.line())),
+        BlockKind::ChildPage(title) | BlockKind::ChildDatabase(title) => {
+            let kind = if matches!(b.kind, BlockKind::ChildDatabase(_)) { Kind::Database } else { Kind::Page };
+            let ic = s.item(&b.id).map_or(PageIcon::None, |i| i.icon.clone());
+            let shown = if title.trim().is_empty() { "Untitled".to_owned() } else { title.clone() };
+            let (id, t) = (b.id.clone(), title.clone());
+            row()
+                .w_full()
+                .h(32.0)
+                .px(2.0)
+                .gap(8.0)
+                .center_y()
+                .radius(8.0)
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("link")
+                .label(shown.clone())
+                .child(row().key("lead").w(20.0).center().child(page_icon(&ic, kind, 18.0, look)))
+                .child(rich(shown.clone(), vec![Span::new(0, shown.len()).underline(look.fg(0.24))]).font(look.style(15.0, 24.0, 500.0)).color(look.text()).truncate())
+                .on_press(move |s: &mut App| s.open_child_block(&t, &id, kind))
+        }
+        BlockKind::Table { header_row } => {
+            let mut grid = col().w_full().my(6.0).radius(10.0).continuous_corners().border(1.0, look.line()).clip_rounded(10.0);
+            for (ri, r) in b.children.iter().enumerate() {
+                let BlockKind::TableRow(cells) = &r.kind else { continue };
+                let head = *header_row && ri == 0;
+                let mut line = row().key(format!("tr-{}", r.id)).w_full();
+                if ri > 0 {
+                    line = line.border_sides([1.0, 0.0, 0.0, 0.0], look.line());
+                }
+                if head {
+                    line = line.fill(look.wash());
+                }
+                for (ci, c) in cells.iter().enumerate() {
+                    let mut cell = col().key(format!("c{ci}")).grow(1.0).min_w(0.0).px(12.0).py(8.0);
+                    if ci > 0 {
+                        cell = cell.border_sides([0.0, 0.0, 0.0, 1.0], look.line());
+                    }
+                    let style = look.style(14.0, 21.0, if head { 500.0 } else { 400.0 });
+                    line = line.child(cell.child(rich_text(c, style, look.text(), look).selectable(true)));
+                }
+                grid = grid.child(line);
+            }
+            grid
+        }
+        BlockKind::TableRow(_) => el(),
+        BlockKind::Columns => row()
+            .w_full()
+            .gap(32.0)
+            .py(4.0)
+            .children(b.children.iter().map(|c| col().key(format!("col-{}", c.id)).grow(1.0).min_w(0.0).gap(2.0).children(render_blocks(s, &c.children, depth, look)))),
+        BlockKind::Column => col().w_full().children(render_blocks(s, &b.children, depth, look)),
+        BlockKind::Image { url, caption } => image(s, url, caption, look),
+        BlockKind::Link { label, url } => link_row(label, url, &icons::LINK, look),
+        BlockKind::Equation(expr) => text(expr.clone()).font(look.mono()).color(look.text()).selectable(true).py(6.0),
+        BlockKind::Unsupported(name) => text(format!("{} isn't shown here yet", capitalise(name))).font(look.style(14.0, 22.0, 400.0)).color(look.faint()).py(3.0),
+    }
+}
+
+fn image(s: &App, url: &str, caption: &str, look: &Look) -> El {
+    let mut c = col().w_full().my(6.0).gap(6.0);
+    let frame = match s.images.get(url) {
+        Some(Ok(img)) if img.is_ready() && img.error().is_none() => el().key("image").w_full().pixels(img.pixels()).radius(10.0).continuous_corners().label(if caption.is_empty() { "Image" } else { caption }).role("img"),
+        Some(Ok(img)) if img.error().is_some() => return link_row(if caption.is_empty() { "Image" } else { caption }, url, &icons::IMAGE, look),
+        Some(Err(e)) if !e.is_empty() => return link_row(if caption.is_empty() { "Image" } else { caption }, url, &icons::IMAGE, look),
+        _ if s.images.contains_key(url) => row().key("image-loading").w_full().h(220.0).radius(10.0).continuous_corners().fill(look.wash()).center().child(Spinner::new().size(16.0).build(&look.k)),
+        _ => return link_row(if caption.is_empty() { "Image" } else { caption }, url, &icons::IMAGE, look),
+    };
+    c = c.child(frame);
+    if !caption.is_empty() {
+        c = c.child(text(caption.to_owned()).font(look.style(13.0, 19.0, 400.0)).color(look.muted()).wrap());
+    }
+    c
+}
+
+fn link_row(label: &str, url: &str, glyph: &'static rune::Icon, look: &Look) -> El {
+    let u = url.to_owned();
+    row()
+        .w_full()
+        .h(32.0)
+        .px(2.0)
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .hover_fill(look.wash())
+        .cursor(Cursor::Pointer)
+        .role("link")
+        .label(label.to_owned())
+        .child(row().key("lead").w(20.0).center().child(icon(glyph, 16.0).color(look.muted())))
+        .child(text(label.to_owned()).font(look.style(14.0, 22.0, 400.0)).color(look.muted()).truncate())
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            if !u.is_empty() {
+                s.follow_link(&u, tx);
+            }
+        })
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+fn disclosure(b: &Block, open: bool, look: &Look) -> El {
+    let id = b.id.clone();
+    IconButton::new(if open { &icons::CARET_DOWN } else { &icons::CARET_RIGHT })
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(if open { "Collapse" } else { "Expand" })
+        .on_press(move |s: &mut App| s.toggle_block(&id))
+        .build(&look.k)
+        .key("toggle")
+}

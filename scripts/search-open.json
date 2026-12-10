@@ -1,0 +1,7 @@
+{"events":[
+ {"t":5.0,"type":"key","name":"k","ctrl":true},
+ {"t":5.5,"type":"type","text":"todo"},
+ {"t":6.0,"type":"mark","name":"palette"},
+ {"t":6.2,"type":"key","name":"Enter"},
+ {"t":11.0,"type":"mark","name":"end"}
+]}

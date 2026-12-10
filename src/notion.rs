@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const API: &str = "https://api.notion.com/v1";
@@ -12,7 +13,7 @@ const MAX_DEPTH: u8 = 4;
 /// Database rows fetched for one view.
 const MAX_ROWS: usize = 500;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Icon {
     None,
     Emoji(String),
@@ -27,13 +28,13 @@ impl Icon {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Page,
     Database,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Parent {
     Workspace,
     Page(String),
@@ -54,7 +55,7 @@ impl Parent {
 }
 
 /// A page or database the integration can see: one entry of the sidebar and the search palette.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub kind: Kind,
@@ -70,7 +71,7 @@ impl Item {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tint {
     Gray,
     Brown,
@@ -84,7 +85,7 @@ pub enum Tint {
 }
 
 impl Tint {
-    fn parse(name: &str) -> Option<(Tint, bool)> {
+    pub fn parse(name: &str) -> Option<(Tint, bool)> {
         let (hue, background) = match name.strip_suffix("_background") {
             Some(h) => (h, true),
             None => (name, false),
@@ -106,7 +107,7 @@ impl Tint {
 }
 
 /// One styled run of Notion rich text.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub text: String,
     pub bold: bool,
@@ -119,7 +120,7 @@ pub struct Run {
     pub href: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Text(pub Vec<Run>);
 
 impl Text {
@@ -174,7 +175,7 @@ impl Text {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BlockKind {
     Paragraph(Text),
     Heading { level: u8, text: Text, toggle: bool },
@@ -192,8 +193,9 @@ pub enum BlockKind {
     TableRow(Vec<Text>),
     Columns,
     Column,
-    /// A bookmark, embed, file, image, PDF, video or link preview: shown as a link to open.
+    /// A bookmark, embed, file, PDF, video or link preview: shown as a link to open.
     Link { label: String, url: String },
+    Image { url: String, caption: String },
     Equation(String),
     Unsupported(String),
 }
@@ -245,7 +247,7 @@ impl BlockKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     pub id: String,
     pub kind: BlockKind,
@@ -299,7 +301,8 @@ impl Block {
             "column_list" => BlockKind::Columns,
             "column" => BlockKind::Column,
             "equation" => BlockKind::Equation(body["expression"].as_str().unwrap_or_default().to_owned()),
-            "bookmark" | "embed" | "link_preview" | "file" | "pdf" | "image" | "video" | "audio" => {
+            "image" => BlockKind::Image { url: url(body), caption: Text::parse(&body["caption"]).to_plain() },
+            "bookmark" | "embed" | "link_preview" | "file" | "pdf" | "video" | "audio" => {
                 let caption = Text::parse(&body["caption"]).to_plain();
                 let name = body["name"].as_str().unwrap_or_default();
                 let url = url(body);
@@ -321,35 +324,64 @@ fn title_case(s: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Column {
     pub name: String,
     pub kind: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// One property value as the app shows it: text, the colour of a select or status, or a tick.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cell {
+    pub text: String,
+    pub tint: Option<Tint>,
+    pub check: Option<bool>,
+}
+
+impl Cell {
+    pub fn text(s: impl Into<String>) -> Cell {
+        Cell { text: s.into(), ..Cell::default() }
+    }
+}
+
+impl From<&str> for Cell {
+    fn from(s: &str) -> Cell {
+        Cell::text(s)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     pub id: String,
     pub title: String,
     pub icon: Icon,
-    /// One display string per column, in the database's column order.
-    pub cells: Vec<String>,
+    /// One value per column, in the database's column order.
+    pub cells: Vec<Cell>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Body {
-    Page { props: Vec<(String, String)>, blocks: Vec<Block> },
+    Page { props: Vec<(String, Cell)>, blocks: Vec<Block> },
     Database { columns: Vec<Column>, rows: Vec<Row> },
 }
 
 /// One opened page or database.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Doc {
     pub id: String,
     pub title: String,
     pub icon: Icon,
     pub url: String,
+    #[serde(default)]
+    pub cover: Option<String>,
+    /// The name of the title property: "title" for plain pages, the database's for rows.
+    #[serde(default = "title_prop")]
+    pub title_prop: String,
     pub body: Body,
+}
+
+fn title_prop() -> String {
+    "title".to_owned()
 }
 
 impl Doc {
@@ -373,12 +405,47 @@ pub fn find_block_mut<'a>(blocks: &'a mut [Block], id: &str) -> Option<&'a mut B
     None
 }
 
+fn cover_url(v: &Value) -> Option<String> {
+    v["external"]["url"].as_str().or_else(|| v["file"]["url"].as_str()).filter(|u| !u.is_empty()).map(str::to_owned)
+}
+
 fn title_of(props: &Value) -> String {
     props
         .as_object()
         .and_then(|m| m.values().find(|p| p["type"] == "title"))
         .map(|p| Text::parse(&p["title"]).to_plain())
         .unwrap_or_default()
+}
+
+/// A sort key that orders numbers inside text by value ("Dag 2" before "Dag 10") and dates by
+/// day, since "Dec 10, 2026" sorts by its digits.
+pub fn natural_key(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let mut parts = lower.split(|c: char| c == ' ' || c == ',').filter(|p| !p.is_empty());
+    if let (Some(m), Some(d), Some(y)) = (parts.next(), parts.next(), parts.next()) {
+        if let Some(mi) = MONTHS.iter().position(|x| x.to_lowercase() == m) {
+            if let (Ok(d), Ok(y)) = (d.parse::<u32>(), y.parse::<u32>()) {
+                return format!("{y:04}-{:02}-{d:02}", mi + 1);
+            }
+        }
+    }
+    let mut out = String::new();
+    let mut digits = String::new();
+    for c in lower.chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else {
+            if !digits.is_empty() {
+                out.push_str(&format!("{:0>12}", digits));
+                digits.clear();
+            }
+            out.push(c);
+        }
+    }
+    if !digits.is_empty() {
+        out.push_str(&format!("{:0>12}", digits));
+    }
+    out
 }
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -390,6 +457,19 @@ pub fn pretty_date(iso: &str) -> String {
     match (parts.next(), parts.next().and_then(|m| m.parse::<usize>().ok()), parts.next().and_then(|d| d.parse::<u32>().ok())) {
         (Some(y), Some(m @ 1..=12), Some(d)) => format!("{} {d}, {y}", MONTHS[m - 1]),
         _ => iso.to_owned(),
+    }
+}
+
+/// A property value as the app shows it.
+fn prop_cell(p: &Value) -> Cell {
+    let ty = p["type"].as_str().unwrap_or_default();
+    let v = &p[ty];
+    let tint = |o: &Value| o["color"].as_str().and_then(Tint::parse).map(|(t, _)| t);
+    match ty {
+        "select" | "status" => Cell { text: prop_text(p), tint: tint(v), check: None },
+        "multi_select" => Cell { text: prop_text(p), tint: v.as_array().and_then(|a| a.first()).and_then(tint), check: None },
+        "checkbox" => Cell { text: String::new(), tint: None, check: v.as_bool() },
+        _ => Cell::text(prop_text(p)),
     }
 }
 
@@ -478,6 +558,7 @@ impl Client {
             let res = match (method, &body) {
                 ("GET", _) => self.agent.get(&url).header("Authorization", &auth).header("Notion-Version", VERSION).call(),
                 ("PATCH", Some(b)) => self.agent.patch(&url).header("Authorization", &auth).header("Notion-Version", VERSION).send_json(b),
+                ("DELETE", _) => self.agent.delete(&url).header("Authorization", &auth).header("Notion-Version", VERSION).call(),
                 (_, b) => self
                     .agent
                     .post(&url)
@@ -589,16 +670,19 @@ impl Client {
         if let Some(m) = p["properties"].as_object() {
             for (name, v) in m {
                 if v["type"] != "title" {
-                    props.push((name.clone(), prop_text(v)));
+                    props.push((name.clone(), prop_cell(v)));
                 }
             }
         }
         props.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+        let title_prop = p["properties"].as_object().and_then(|m| m.iter().find(|(_, v)| v["type"] == "title")).map_or_else(title_prop, |(k, _)| k.clone());
         Ok(Doc {
             id: id.to_owned(),
             title: title_of(&p["properties"]),
             icon: Icon::parse(&p["icon"]),
             url: p["url"].as_str().unwrap_or_default().to_owned(),
+            cover: cover_url(&p["cover"]),
+            title_prop,
             body: Body::Page { props, blocks: self.children(id, 0)? },
         })
     }
@@ -624,7 +708,7 @@ impl Client {
                     id: r["id"].as_str().unwrap_or_default().to_owned(),
                     title: title_of(props),
                     icon: Icon::parse(&r["icon"]),
-                    cells: columns.iter().map(|c| prop_text(&props[&c.name])).collect(),
+                    cells: columns.iter().map(|c| prop_cell(&props[&c.name])).collect(),
                 });
             }
             match (v["has_more"].as_bool(), v["next_cursor"].as_str()) {
@@ -637,6 +721,8 @@ impl Client {
             title: Text::parse(&d["title"]).to_plain(),
             icon: Icon::parse(&d["icon"]),
             url: d["url"].as_str().unwrap_or_default().to_owned(),
+            cover: cover_url(&d["cover"]),
+            title_prop: title_prop(),
             body: Body::Database { columns, rows },
         })
     }
@@ -649,11 +735,171 @@ impl Client {
         self.send("PATCH", &format!("blocks/{block}"), Some(json!({ kind: { "rich_text": rich(text) } }))).map(drop)
     }
 
-    /// Adds a paragraph at the end of a page and returns the block Notion made.
-    pub fn append(&self, page: &str, text: &str) -> Result<Block, String> {
-        let body = json!({ "children": [{ "object": "block", "type": "paragraph", "paragraph": { "rich_text": rich(text) } }] });
+    /// Adds a block to a page, at the end or right after `after`, and returns the block Notion made.
+    pub fn append(&self, page: &str, new: &NewBlock, after: Option<&str>) -> Result<Block, String> {
+        let mut body = json!({ "children": [new.to_json()] });
+        if let Some(a) = after {
+            body["after"] = json!(a);
+        }
         let v = self.send("PATCH", &format!("blocks/{page}/children"), Some(body))?;
-        v["results"].as_array().and_then(|r| r.last()).map(Block::parse).ok_or_else(|| "Notion didn't return the new block.".to_owned())
+        let results = v["results"].as_array().cloned().unwrap_or_default();
+        let made = match after {
+            Some(a) => results.iter().skip_while(|b| b["id"] != a).nth(1).or_else(|| results.iter().find(|b| b["type"] == new.kind)),
+            None => results.last(),
+        };
+        made.map(Block::parse).ok_or_else(|| "Notion didn't return the new block.".to_owned())
+    }
+
+    pub fn delete_block(&self, block: &str) -> Result<(), String> {
+        self.send("DELETE", &format!("blocks/{block}"), None).map(drop)
+    }
+
+    /// Makes a page under a page or in a database, titled `title`.
+    pub fn create_page(&self, parent: &Parent, title_prop: &str, title: &str) -> Result<Item, String> {
+        let parent_json = match parent {
+            Parent::Database(id) => json!({ "database_id": id }),
+            Parent::Page(id) | Parent::Block(id) => json!({ "page_id": id }),
+            Parent::Workspace => return Err("Pick a page to put the new page in.".to_owned()),
+        };
+        let body = json!({ "parent": parent_json, "properties": { title_prop: { "title": rich(title) } } });
+        let v = self.send("POST", "pages", Some(body))?;
+        Ok(Item {
+            id: v["id"].as_str().unwrap_or_default().to_owned(),
+            kind: Kind::Page,
+            title: title.to_owned(),
+            icon: Icon::None,
+            parent: parent.clone(),
+            url: v["url"].as_str().unwrap_or_default().to_owned(),
+        })
+    }
+
+    pub fn set_title(&self, page: &str, kind: Kind, title_prop: &str, title: &str) -> Result<(), String> {
+        match kind {
+            Kind::Page => self.send("PATCH", &format!("pages/{page}"), Some(json!({ "properties": { title_prop: { "title": rich(title) } } }))),
+            Kind::Database => self.send("PATCH", &format!("databases/{page}"), Some(json!({ "title": rich(title) }))),
+        }
+        .map(drop)
+    }
+
+    pub fn trash(&self, page: &str, kind: Kind) -> Result<(), String> {
+        let path = match kind {
+            Kind::Page => format!("pages/{page}"),
+            Kind::Database => format!("databases/{page}"),
+        };
+        self.send("PATCH", &path, Some(json!({ "archived": true }))).map(drop)
+    }
+
+    pub fn comments(&self, page: &str) -> Result<Vec<Comment>, String> {
+        let v = self.send("GET", &format!("comments?block_id={page}&page_size=100"), None)?;
+        Ok(v["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| Comment {
+                id: c["id"].as_str().unwrap_or_default().to_owned(),
+                text: Text::parse(&c["rich_text"]),
+                when: c["created_time"].as_str().map(pretty_date).unwrap_or_default(),
+            })
+            .collect())
+    }
+
+    pub fn add_comment(&self, page: &str, text: &str) -> Result<Comment, String> {
+        let c = self.send("POST", "comments", Some(json!({ "parent": { "page_id": page }, "rich_text": rich(text) })))?;
+        Ok(Comment { id: c["id"].as_str().unwrap_or_default().to_owned(), text: Text::parse(&c["rich_text"]), when: c["created_time"].as_str().map(pretty_date).unwrap_or_default() })
+    }
+
+    /// The bytes behind a file URL (Notion's signed S3 links or an external image).
+    pub fn download(&self, url: &str) -> Result<Vec<u8>, String> {
+        let mut res = self.agent.get(url).call().map_err(|e| e.to_string())?;
+        if res.status().as_u16() >= 400 {
+            return Err(format!("The image answered {}.", res.status().as_u16()));
+        }
+        res.body_mut().with_config().limit(32 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: String,
+    pub text: Text,
+    pub when: String,
+}
+
+/// A block to write: what the last line and "Turn into" make.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewBlock {
+    pub kind: &'static str,
+    pub text: String,
+    pub checked: bool,
+}
+
+impl NewBlock {
+    pub fn paragraph(text: impl Into<String>) -> NewBlock {
+        NewBlock { kind: "paragraph", text: text.into(), checked: false }
+    }
+
+    /// Reads Notion's Markdown shortcuts at the start of a line: "# ", "## ", "### ", "- ",
+    /// "* ", "1. ", "[] ", "[x] ", "> ", "---" and "```".
+    pub fn from_markdown(line: &str) -> NewBlock {
+        let shortcuts: [(&str, &str, bool); 13] = [
+            ("### ", "heading_3", false),
+            ("## ", "heading_2", false),
+            ("# ", "heading_1", false),
+            ("- [ ] ", "to_do", false),
+            ("- [x] ", "to_do", true),
+            ("[] ", "to_do", false),
+            ("[ ] ", "to_do", false),
+            ("[x] ", "to_do", true),
+            ("- ", "bulleted_list_item", false),
+            ("* ", "bulleted_list_item", false),
+            ("1. ", "numbered_list_item", false),
+            ("> ", "quote", false),
+            ("``` ", "code", false),
+        ];
+        if line.trim() == "---" {
+            return NewBlock { kind: "divider", text: String::new(), checked: false };
+        }
+        for (prefix, kind, checked) in shortcuts {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                return NewBlock { kind, text: rest.to_owned(), checked };
+            }
+        }
+        NewBlock::paragraph(line)
+    }
+
+    /// The block as the app holds it until Notion answers with the real one.
+    pub fn local(&self, id: impl Into<String>) -> Block {
+        let t = Text::plain(self.text.clone());
+        let kind = match self.kind {
+            "heading_1" => BlockKind::Heading { level: 1, text: t, toggle: false },
+            "heading_2" => BlockKind::Heading { level: 2, text: t, toggle: false },
+            "heading_3" => BlockKind::Heading { level: 3, text: t, toggle: false },
+            "bulleted_list_item" => BlockKind::Bulleted(t),
+            "numbered_list_item" => BlockKind::Numbered(t),
+            "to_do" => BlockKind::Todo { text: t, checked: self.checked },
+            "toggle" => BlockKind::Toggle(t),
+            "quote" => BlockKind::Quote(t),
+            "callout" => BlockKind::Callout { icon: Icon::Emoji("💡".into()), text: t },
+            "code" => BlockKind::Code { code: self.text.clone(), language: "plain text".into() },
+            "divider" => BlockKind::Divider,
+            _ => BlockKind::Paragraph(t),
+        };
+        Block::new(id, kind)
+    }
+
+    fn to_json(&self) -> Value {
+        let mut body = match self.kind {
+            "divider" => json!({}),
+            "code" => json!({ "rich_text": rich(&self.text), "language": "plain text" }),
+            _ => json!({ "rich_text": rich(&self.text) }),
+        };
+        if self.kind == "to_do" {
+            body["checked"] = json!(self.checked);
+        }
+        if self.kind == "callout" {
+            body["icon"] = json!({ "type": "emoji", "emoji": "💡" });
+        }
+        json!({ "object": "block", "type": self.kind, self.kind: body })
     }
 }
 
@@ -701,6 +947,30 @@ mod tests {
         assert_eq!(prop_text(&json!({ "type": "multi_select", "multi_select": [{ "name": "a" }, { "name": "b" }] })), "a, b");
         assert_eq!(prop_text(&json!({ "type": "date", "date": { "start": "2026-12-10", "end": null } })), "Dec 10, 2026");
         assert_eq!(prop_text(&json!({ "type": "number", "number": 3.0 })), "3");
+        let status = prop_cell(&json!({ "type": "status", "status": { "name": "Done", "color": "green" } }));
+        assert_eq!(status.tint, Some(Tint::Green));
+        assert_eq!(prop_cell(&json!({ "type": "checkbox", "checkbox": true })).check, Some(true));
+    }
+
+    #[test]
+    fn markdown_shortcuts_pick_the_block_type() {
+        assert_eq!(NewBlock::from_markdown("# Title").kind, "heading_1");
+        assert_eq!(NewBlock::from_markdown("## Sub").text, "Sub");
+        let todo = NewBlock::from_markdown("[x] Done");
+        assert_eq!((todo.kind, todo.checked, todo.text.as_str()), ("to_do", true, "Done"));
+        assert_eq!(NewBlock::from_markdown("- item").kind, "bulleted_list_item");
+        assert_eq!(NewBlock::from_markdown("1. first").kind, "numbered_list_item");
+        assert_eq!(NewBlock::from_markdown("> said").kind, "quote");
+        assert_eq!(NewBlock::from_markdown("---").kind, "divider");
+        assert_eq!(NewBlock::from_markdown("#hashtag").kind, "paragraph");
+    }
+
+    #[test]
+    fn new_blocks_serialise_as_the_api_expects() {
+        let v = NewBlock::from_markdown("[] Ship").to_json();
+        assert_eq!(v["type"], "to_do");
+        assert_eq!(v["to_do"]["checked"], false);
+        assert_eq!(v["to_do"]["rich_text"][0]["text"]["content"], "Ship");
     }
 
     #[test]

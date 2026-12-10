@@ -1,7 +1,7 @@
 //! A small built-in workspace: what the app shows without a token, and what scenes and tests
 //! render, so every render is the same on every machine.
 
-use crate::notion::{Block, BlockKind as K, Body, Column, Doc, Icon, Item, Kind, Parent, Row, Run, Text, Tint};
+use crate::notion::{Block, BlockKind as K, Body, Cell, Column, Comment, Doc, Icon, Item, Kind, Parent, Row, Run, Text, Tint};
 
 fn item(id: &str, kind: Kind, title: &str, icon: Option<&str>, parent: Parent) -> Item {
     Item {
@@ -75,6 +75,8 @@ fn page(id: &str, title: &str, icon: Option<&str>, blocks: Vec<Block>) -> Doc {
         title: title.into(),
         icon: icon.map_or(Icon::None, |e| Icon::Emoji(e.into())),
         url: format!("https://www.notion.so/{id}"),
+        cover: None,
+        title_prop: "title".into(),
         body: Body::Page { props: Vec::new(), blocks },
     }
 }
@@ -104,8 +106,8 @@ pub fn doc(id: &str) -> Option<Doc> {
                 ]),
                 b("h-code", K::Code { code: "export NOTION_TOKEN=ntn_…\ncargo run --release".into(), language: "shell".into() }),
                 b("h-div", K::Divider),
-                b("h-cp", K::ChildPage("Reading list".into())),
-                b("h-cd", K::ChildDatabase("Roadmap".into())),
+                b("reading", K::ChildPage("Reading list".into())),
+                b("roadmap", K::ChildDatabase("Roadmap".into())),
             ],
         ),
         "reading" => page(
@@ -145,6 +147,8 @@ pub fn doc(id: &str) -> Option<Doc> {
             title: "Roadmap".into(),
             icon: Icon::Emoji("🚘".into()),
             url: "https://www.notion.so/roadmap".into(),
+            cover: None,
+            title_prop: "title".into(),
             body: Body::Database {
                 columns: vec![
                     Column { name: "Name".into(), kind: "title".into() },
@@ -164,7 +168,7 @@ pub fn doc(id: &str) -> Option<Doc> {
                     id: id.into(),
                     title: name.into(),
                     icon: Icon::None,
-                    cells: vec![name.into(), status.into(), owner.into(), due.into()],
+                    cells: vec![name.into(), status_cell(status), owner.into(), due.into()],
                 })
                 .collect(),
             },
@@ -173,11 +177,27 @@ pub fn doc(id: &str) -> Option<Doc> {
             let row = items().into_iter().find(|i| i.id == id)?;
             let mut d = page(id, &row.title, None, vec![b(&format!("{id}-p"), K::Paragraph(t("Write the plan here.")))]);
             d.body = Body::Page {
-                props: vec![("Due".into(), "Dec 18, 2026".into()), ("Owner".into(), "Lasse".into()), ("Status".into(), "In progress".into())],
+                props: vec![("Due".into(), "Dec 18, 2026".into()), ("Owner".into(), "Lasse".into()), ("Status".into(), status_cell("In progress"))],
                 blocks: vec![b(&format!("{id}-p"), K::Paragraph(t("Write the plan here.")))],
             };
             d
         }
         _ => return None,
     })
+}
+
+fn status_cell(status: &str) -> Cell {
+    let tint = match status {
+        "Done" => Tint::Green,
+        "In progress" => Tint::Blue,
+        _ => Tint::Gray,
+    };
+    Cell { text: status.into(), tint: Some(tint), check: None }
+}
+
+pub fn comments() -> Vec<Comment> {
+    vec![
+        Comment { id: "c1".into(), text: Text::plain("Can we ship the Linux build first? Most of the replies asked for it."), when: "Dec 9, 2026".into() },
+        Comment { id: "c2".into(), text: Text::plain("Yes. Windows and macOS follow on Friday."), when: "Dec 10, 2026".into() },
+    ]
 }

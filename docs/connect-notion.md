@@ -45,6 +45,8 @@ To keep it: `setx NOTION_TOKEN ntn_your_secret`, then open a new terminal.
 
 Without a token Runtion opens a small demo workspace, so you can try it first.
 
+![Runtion with the demo workspace](images/page-light.png)
+
 ## What stays on your computer
 
 Runtion keeps the last copy of your page list and each page you opened in the platform's cache folder (`~/Library/Caches/dev.runtion` on macOS, `%LOCALAPPDATA%\dev.runtion` on Windows, `~/.cache/dev.runtion` on Linux), in a folder per token. That copy is what lets it start on your pages at once and read them offline. Delete the folder to clear it. The token itself is never written anywhere.

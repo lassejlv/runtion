@@ -32,6 +32,8 @@ Click a to-do's box. Ticked items fade.
 
 ## Change or delete a block
 
+![The block menu](images/block-menu-light.png)
+
 Hover a block and use the **⋯** handle on its left, or right-click it:
 
 - **Turn into**: text, heading 1–3, bulleted or numbered list, to-do, toggle, quote or callout. Notion's API can't change a block's type, so Runtion puts a new block of the new type in its place and removes the old one.

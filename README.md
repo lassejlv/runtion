@@ -2,6 +2,17 @@
 
 A native Notion client in Rust, drawn by [Rune](https://github.com/anomalyco/rune). One binary for macOS, Windows and Linux: no browser, no Electron, every pixel on the GPU.
 
+![A page in Runtion, dark](docs/images/page-dark.png)
+
+| | |
+| --- | --- |
+| ![Search](docs/images/palette-query-dark.png) | ![A database](docs/images/database-light.png) |
+| Search anything with Ctrl/⌘ K | Databases as a filterable, sortable table |
+| ![Block menu](docs/images/block-menu-dark.png) | ![Comments](docs/images/comments-light.png) |
+| Turn a block into another, or delete it | Comments beside the page |
+
+The screenshots are the built-in demo workspace, rendered by the app itself (`--snap`).
+
 ## What it does
 
 - **Your workspace in a sidebar.** Every page and database the integration can see, nested as in Notion, with the page you're on opened down to.
@@ -32,6 +43,15 @@ NOTION_TOKEN=ntn_… cargo run --release
 Without a token it opens a small demo workspace.
 
 Rust 1.99.1 or newer (pinned in `rust-toolchain.toml`). On Linux you need the usual window libraries: `libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libfontconfig-dev libdbus-1-dev`.
+
+## Guides
+
+- [Connect your Notion workspace](docs/connect-notion.md)
+- [Writing and editing](docs/writing.md)
+- [Databases](docs/databases.md)
+- [Keyboard shortcuts](docs/shortcuts.md)
+- [Building from source](docs/building.md)
+- [Troubleshooting](docs/troubleshooting.md)
 
 ## Develop
 

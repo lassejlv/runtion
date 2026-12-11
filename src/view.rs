@@ -212,6 +212,16 @@ pub fn shortcut(key: &str) -> String {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     s.dark.set(dark);
+    if !cx.is_full_screen() {
+        let (w, h) = cx.window_size();
+        let maximized = cx.is_maximized();
+        // A maximized window keeps the size it had before, to open at that size restored.
+        let (w, h) = match s.window.get() {
+            Some(prev) if maximized => (prev.w, prev.h),
+            _ => (w, h),
+        };
+        s.window.set(Some(crate::Frame { w, h, maximized }));
+    }
     s.view_runs.set(s.view_runs.get() + 1);
     let caret = s
         .editing

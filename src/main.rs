@@ -303,6 +303,11 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Whether the window last drew dark, so the editor colours text for the theme on show.
     pub dark: std::cell::Cell<bool>,
+    /// The window's size and whether it's maximized, as last drawn, and as last kept for the
+    /// next launch (with when it last changed, so a drag-resize is kept once it settles).
+    pub window: std::cell::Cell<Option<Frame>>,
+    saved_window: Option<Frame>,
+    window_moved_at: f64,
     /// The tabs, each with a page and its own history.
     pub tabs: tabs::Tabs,
     pub hover_tab: Option<String>,
@@ -513,6 +518,9 @@ impl App {
             waker: None,
             image_cache: None,
             prefs: Prefs::memory(),
+            window: std::cell::Cell::new(None),
+            saved_window: None,
+            window_moved_at: 0.0,
             worker: None,
             seq: 0,
             temp: 0,
@@ -556,6 +564,9 @@ impl App {
         s.page_looks = prefs.get("page_looks").unwrap_or_default();
         s.workspaces = prefs.get("workspaces").unwrap_or_default();
         s.workspace = prefs.get("workspace");
+        let frame = prefs.get::<Frame>("window");
+        s.window.set(frame);
+        s.saved_window = frame;
         s.prefs = prefs;
         s
     }
@@ -2735,6 +2746,7 @@ const SYNC_SECS: f64 = 300.0;
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let mut changed = s.math.changed();
+    s.keep_window(now, tx);
     s.refresh(now);
     if s.worker.is_some() {
         wake_by(tx, (s.next_refresh - now).min(s.next_sync - now));
@@ -2902,6 +2914,48 @@ fn app(spec: AppSpec<App>) -> rune::App<App> {
     rune::App::new(spec)
         .on_key_capture(on_key_capture)
         .on_close(on_close)
+}
+
+/// A window as kept between launches: its size in points and whether it's maximized.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Frame {
+    pub w: f32,
+    pub h: f32,
+    pub maximized: bool,
+}
+
+/// The window as the last session left it, unless this run renders a scene.
+fn saved_frame() -> Option<Frame> {
+    let rendering =
+        std::env::args().any(|a| matches!(a.as_str(), "--snap" | "--scene" | "--script"));
+    if rendering {
+        return None;
+    }
+    Prefs::open(PREFS_ID)
+        .get::<Frame>("window")
+        .filter(|f| f.w.is_finite() && f.h.is_finite() && f.w >= 720.0 && f.h >= 480.0)
+}
+
+impl App {
+    /// Keeps the window's size for the next launch once it has stopped changing for a second.
+    fn keep_window(&mut self, now: f64, tx: &mut Tx) {
+        let Some(f) = self.window.get() else {
+            return;
+        };
+        if Some(f) == self.saved_window {
+            return;
+        }
+        if self.window_moved_at == 0.0 {
+            self.window_moved_at = now;
+        }
+        if now - self.window_moved_at < 1.0 {
+            tx.wake_after(std::time::Duration::from_millis(1100));
+            return;
+        }
+        self.window_moved_at = 0.0;
+        self.saved_window = Some(f);
+        let _ = self.prefs.set("window", &f);
+    }
 }
 
 fn spec() -> AppSpec<App> {
@@ -3088,6 +3142,59 @@ fn spec() -> AppSpec<App> {
     }
 }
 
+/// The menu bar's File, View and Go menus (macOS; Windows and Linux have Runtion's own chrome),
+/// with the same keys the window takes.
+fn native_menus() -> Vec<rune::MenuItem<App>> {
+    use rune::MenuItem as Native;
+    let key = |s: &str| s.parse::<rune::Shortcut>().expect("a menu shortcut");
+    vec![
+        Native::new("New Page", |s: &mut App, tx: &mut Tx| s.new_page(tx))
+            .id("new-page")
+            .menu("File")
+            .key_equivalent(key("mod+n")),
+        Native::new("New Tab", |s: &mut App, tx: &mut Tx| s.new_tab_page(tx))
+            .id("new-tab")
+            .menu("File")
+            .key_equivalent(key("mod+t")),
+        Native::new("Close Tab", |s: &mut App, tx: &mut Tx| {
+            s.close_active_tab(tx.clock())
+        })
+        .id("close-tab")
+        .menu("File")
+        .key_equivalent(key("mod+w")),
+        Native::separator().menu("File"),
+        Native::new("Copy as Markdown", |s: &mut App, tx: &mut Tx| {
+            s.copy_markdown(tx)
+        })
+        .id("copy-markdown")
+        .menu("File"),
+        Native::new("Reload", |s: &mut App, _: &mut Tx| s.reload())
+            .id("reload")
+            .menu("File")
+            .key_equivalent(key("mod+r")),
+        Native::new("Search", |s: &mut App, tx: &mut Tx| s.open_palette(tx))
+            .id("search")
+            .menu("View")
+            .key_equivalent(key("mod+k")),
+        Native::new("Sidebar", |s: &mut App, _: &mut Tx| s.sidebar.toggle())
+            .id("sidebar")
+            .menu("View")
+            .key_equivalent(key("mod+shift+b")),
+        Native::new("Comments", |s: &mut App, _: &mut Tx| s.toggle_comments())
+            .id("comments")
+            .menu("View")
+            .key_equivalent(key("mod+shift+m")),
+        Native::new("Back", |s: &mut App, _: &mut Tx| s.go_back())
+            .id("back")
+            .menu("Go")
+            .key_equivalent(key("mod+bracketleft")),
+        Native::new("Forward", |s: &mut App, _: &mut Tx| s.go_forward())
+            .id("forward")
+            .menu("Go")
+            .key_equivalent(key("mod+bracketright")),
+    ]
+}
+
 fn main() {
     rune::prewarm_gpu();
     let backdrop = if cfg!(target_os = "windows") {
@@ -3102,7 +3209,18 @@ fn main() {
     };
     let mut options = WindowOptions::default();
     options.transparent = true;
-    app(spec())
+    let frame = saved_frame();
+    let mut spec = spec();
+    if let Some(f) = frame {
+        spec.size = (f.w, f.h);
+    }
+    let mut runtion = app(spec).maximized(frame.is_some_and(|f| f.maximized));
+    if cfg!(target_os = "macos") {
+        for item in native_menus() {
+            runtion = runtion.menu_item(item);
+        }
+    }
+    runtion
         .chrome(chrome)
         .window_options(options)
         .window_backdrop(backdrop)

@@ -1666,6 +1666,32 @@ fn the_page_menu_copies_markdown() {
 }
 
 #[test]
+fn the_window_size_is_kept_once_it_settles() {
+    let mut rt = runtime();
+    assert_eq!(
+        rt.state.window.get(),
+        Some(Frame {
+            w: 1180.0,
+            h: 760.0,
+            maximized: false
+        })
+    );
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        rt.state.prefs.get::<Frame>("window").map(|f| (f.w, f.h)),
+        Some((1180.0, 760.0)),
+        "kept for the next launch"
+    );
+}
+
+#[test]
+fn the_menu_bar_has_file_view_and_go() {
+    assert_eq!(native_menus().len(), 11, "every shortcut reads");
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");

@@ -1,6 +1,8 @@
 # Keyboard shortcuts
 
-On macOS use ⌘ where this says Ctrl.
+On macOS use ⌘ where this says Ctrl. The macOS menu bar has the same commands under **File** (New Page, New Tab, Close Tab, Copy as Markdown, Reload), **View** (Search, Sidebar, Comments) and **Go** (Back, Forward).
+
+The window opens at the size you left it, maximized if it was.
 
 | Shortcut | Does |
 | --- | --- |

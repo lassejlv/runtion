@@ -594,7 +594,7 @@ impl Column {
             })
             .unwrap_or_default();
         Column {
-            id: v["id"].as_str().unwrap_or_default().to_owned(),
+            id: decode(v["id"].as_str().unwrap_or_default()),
             name: name.to_owned(),
             kind,
             options,
@@ -696,6 +696,10 @@ pub struct View {
     /// The properties it shows, by id, in its order; empty shows them all.
     #[serde(default)]
     pub shown: Vec<String>,
+    /// The properties it lists as hidden. One in neither list is newer than the view's list,
+    /// and shows.
+    #[serde(default)]
+    pub hidden: Vec<String>,
     /// A calendar's or timeline's date property, by id.
     #[serde(default)]
     pub date: Option<String>,
@@ -704,15 +708,15 @@ pub struct View {
 impl View {
     fn parse(v: &Value) -> View {
         let config = &v["configuration"];
-        let shown = config["properties"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter(|p| p["visible"].as_bool().unwrap_or(true))
-                    .filter_map(|p| p["property_id"].as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let listed = |visible: bool| -> Vec<String> {
+            config["properties"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["visible"].as_bool().unwrap_or(true) == visible)
+                .filter_map(|p| p["property_id"].as_str().map(decode))
+                .collect()
+        };
         // Sorts as a query takes them: by property or timestamp, and a direction.
         let sorts = v["sorts"].as_array().map(|a| {
             Value::Array(
@@ -735,14 +739,13 @@ impl View {
             layout: v["type"].as_str().unwrap_or("table").to_owned(),
             filter: Some(v["filter"].clone()).filter(|f| !f.is_null()),
             sorts: sorts.filter(|s| s.as_array().is_some_and(|a| !a.is_empty())),
-            group: config["group_by"]["property_id"]
-                .as_str()
-                .map(str::to_owned),
-            shown,
+            group: config["group_by"]["property_id"].as_str().map(decode),
+            shown: listed(true),
+            hidden: listed(false),
             date: config["date_property_id"]
                 .as_str()
                 .or_else(|| config["date_property"]["property_id"].as_str())
-                .map(str::to_owned),
+                .map(decode),
         }
     }
 }
@@ -1540,6 +1543,25 @@ impl Client {
         .map(drop)
     }
 
+    /// Makes an inline database in page `page` with `props` as its properties, and returns its ID.
+    #[cfg(test)]
+    pub fn create_database(&self, page: &str, title: &str, props: Value) -> Result<String, String> {
+        let d = self.send(
+            "POST",
+            "databases",
+            Some(json!({
+                "parent": { "type": "page_id", "page_id": page },
+                "title": rich(title),
+                "is_inline": true,
+                "initial_data_source": { "properties": props },
+            })),
+        )?;
+        d["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Notion made no database".to_owned())
+    }
+
     /// Adds a block to a page, at the end or right after `after`, and returns the block Notion made.
     #[cfg(test)]
     pub fn append(&self, page: &str, new: &NewBlock, after: Option<&str>) -> Result<Block, String> {
@@ -1699,6 +1721,17 @@ impl Client {
         };
         self.send("PATCH", &path, Some(json!({ "in_trash": true })))
             .map(drop)
+    }
+
+    /// Changes a data source's properties: `props` maps a property's ID or name to its new
+    /// definition, `{"name": …}` to rename it, or null to delete it.
+    pub fn update_schema(&self, data_source: &str, props: &Value) -> Result<(), String> {
+        self.send(
+            "PATCH",
+            &format!("data_sources/{data_source}"),
+            Some(json!({ "properties": props })),
+        )
+        .map(drop)
     }
 
     pub fn set_prop(
@@ -2040,6 +2073,30 @@ impl NewBlock {
         }
         json!({ "object": "block", "type": self.kind, self.kind: body })
     }
+}
+
+/// A property ID as views name it: data sources give the same IDs percent-encoded.
+pub fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = b
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (b[i], hex) {
+            (b'%', Some(v)) => {
+                out.push(v);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
 }
 
 /// A query-string value with everything but unreserved characters percent-encoded.

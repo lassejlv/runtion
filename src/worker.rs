@@ -118,6 +118,12 @@ pub enum Job {
         kind: Kind,
         emoji: Option<String>,
     },
+    /// Changes database `db`'s properties (its data source's `properties`), then reads it again.
+    Schema {
+        db: String,
+        source: String,
+        props: serde_json::Value,
+    },
     RemoveCover {
         id: String,
         kind: Kind,
@@ -196,6 +202,11 @@ pub enum Done {
         url: String,
         bytes: Result<Vec<u8>, String>,
     },
+    /// A database's properties changed (or not, with the error), and the database read again.
+    Schema {
+        doc: Option<Doc>,
+        error: Option<String>,
+    },
     WriteFailed(String),
 }
 
@@ -230,6 +241,7 @@ impl Job {
                 | Job::Restore { .. }
                 | Job::SetProp { .. }
                 | Job::SetIcon { .. }
+                | Job::Schema { .. }
                 | Job::RemoveCover { .. }
                 | Job::AddComment { .. }
                 | Job::EditComment { .. }
@@ -636,6 +648,14 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             .err()
             .and_then(failed),
         Job::RemoveCover { id, kind } => client.remove_cover(&id, kind).err().and_then(failed),
+        Job::Schema { db, source, props } => {
+            let error = client.update_schema(&source, &props).err();
+            let doc = client.open(&db, Kind::Database).ok();
+            if let Some(doc) = &doc {
+                cache::save_doc(token, doc);
+            }
+            Some(Done::Schema { doc, error })
+        }
         Job::EditComment { id, text } => client
             .update_comment(&id, &text)
             .err()

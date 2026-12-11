@@ -1,7 +1,9 @@
 //! A database as a table: filter, sort by any column, open a row, add a row.
 
-use rune::{Cursor, El, Tx, col, el, icon, row, spacer, text, text_input};
-use rune_kit::{Button, ButtonVariant, Menu, MenuItem, Placement, Popover, SegmentedControl};
+use rune::{Color, Cursor, El, Tx, col, el, icon, row, spacer, text, text_input};
+use rune_kit::{
+    Button, ButtonVariant, Menu, MenuEntry, MenuItem, Placement, Popover, SegmentedControl,
+};
 
 use crate::App;
 use crate::blocks::{cell, database_header};
@@ -9,7 +11,7 @@ use crate::icons;
 use crate::notion::{Body, Column, Doc, Icon as PageIcon, Row, Tint};
 use crate::view::page_icon;
 use crate::view::{GUTTER, Look, READING_W};
-use crate::{MenuAt, filters};
+use crate::{MenuAt, filters, schema};
 
 /// The rows holding every word of the search, in the chosen order.
 pub fn visible_rows<'a>(
@@ -55,6 +57,10 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                     .iter()
                     .filter_map(|id| columns.iter().position(|c| &c.id == id).filter(|&i| i != 0)),
             )
+            .chain((1..columns.len()).filter(|&i| {
+                let id = &columns[i].id;
+                id.is_empty() || !(v.shown.contains(id) || v.hidden.contains(id))
+            }))
             .collect(),
         None => (0..columns.len()).collect(),
     };
@@ -145,11 +151,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         _ => 190.0,
     };
     let total: f32 = vis.iter().map(|&i| width(i)).sum();
-    let mut head = row()
-        .key("db-head")
-        .w(total)
-        .h(36.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], look.line());
+    let mut head = row().key("db-head").w(total + ADD_W).h(36.0);
     for &i in &vis {
         let c = &columns[i];
         let w = width(i);
@@ -158,12 +160,17 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .iter()
                 .find(|(col, _)| *col == i)
                 .map(|&(_, asc)| asc);
-        let mut label = row().gap(6.0).center_y().min_w(0.0).child(
-            text(c.name.clone())
-                .font(look.style(13.0, 18.0, 500.0))
-                .color(look.muted())
-                .truncate(),
-        );
+        let mut label = row()
+            .gap(6.0)
+            .center_y()
+            .min_w(0.0)
+            .child(icon(kind_icon(&c.kind), 14.0).color(look.faint()))
+            .child(
+                text(c.name.clone())
+                    .font(look.style(13.0, 18.0, 500.0))
+                    .color(look.muted())
+                    .truncate(),
+            );
         if let Some(asc) = sorted {
             label = label.child(
                 icon(
@@ -177,23 +184,36 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .color(look.muted()),
             );
         }
-        head = head.child(
-            row()
-                .key(format!("db-col-{i}"))
-                .w(w)
-                .shrink_by(0.0)
-                .h_full()
-                .px(12.0)
-                .center_y()
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label(format!("Sort by {}", c.name))
-                .hover_fill(look.wash())
-                .child(label)
-                .on_press(move |s: &mut App| s.sort_by(i)),
-        );
+        let open = s.menu == Some(MenuAt::Column(i));
+        let trigger = row()
+            .key(format!("db-col-{i}"))
+            .w(w)
+            .shrink_by(0.0)
+            .h_full()
+            .px(12.0)
+            .center_y()
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(format!("{} property", c.name))
+            .hover_fill(look.wash())
+            .fill(if open {
+                look.wash()
+            } else {
+                Color::TRANSPARENT
+            })
+            .border_sides([0.0, 0.0, 1.0, 0.0], look.line())
+            .child(label)
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                if open {
+                    s.close_column();
+                } else {
+                    s.open_column(i, tx);
+                }
+            });
+        head = head.child(column_menu(s, i, c, trigger, look, layer));
     }
-    let mut table = col().key("db-rows").w(total).child(head);
+    head = head.child(add_property_menu(s, look, layer));
+    let mut table = col().key("db-rows").w(total + ADD_W).child(head);
     for r in &shown {
         let id = r.id.clone();
         let mut line = row()
@@ -367,6 +387,137 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
+}
+
+/// The width of the table's last column, the header's + for a new property.
+const ADD_W: f32 = 44.0;
+
+/// A column header's menu: its name to change, sorting and filtering by it, its type, and
+/// deleting it. The title can't change type or go.
+fn column_menu(s: &App, i: usize, c: &Column, trigger: El, look: &Look, layer: &mut Vec<El>) -> El {
+    let name = row().w_full().px(4.0).pt(2.0).pb(4.0).child(
+        text_input(&s.col_name, look.style(14.0, 20.0, 400.0))
+            .key("col-name")
+            .w_full()
+            .px(8.0)
+            .py(5.0)
+            .radius(8.0)
+            .fill(look.wash())
+            .single_line()
+            .color(look.text())
+            .caret(look.fg(1.0), look.fg(0.18))
+            .placeholder("Property name", look.faint())
+            .label("Property name")
+            .on_edit(|s: &mut App| &mut s.col_name)
+            .on_submit(|s: &mut App, _: &mut Tx| s.close_column())
+            .on_escape(|s: &mut App, _: &mut Tx| {
+                s.menu = None;
+                s.db.type_open = false;
+            }),
+    );
+    let mut menu = Menu::new(format!("col-menu-{i}"))
+        .label(c.name.clone())
+        .trigger(trigger)
+        .open(s.menu == Some(MenuAt::Column(i)))
+        .placement(Placement::BottomStart)
+        .min_width(240.0)
+        .on_close(|s: &mut App| s.close_column())
+        .custom(name)
+        .item(
+            MenuItem::new("Sort ascending")
+                .key("col-sort-asc")
+                .icon(&icons::SORT_ASCENDING)
+                .on_select(move |s: &mut App| s.sort_column(i, true)),
+        )
+        .item(
+            MenuItem::new("Sort descending")
+                .key("col-sort-desc")
+                .icon(&icons::SORT_DESCENDING)
+                .on_select(move |s: &mut App| s.sort_column(i, false)),
+        )
+        .item(
+            MenuItem::new("Filter")
+                .key("col-filter")
+                .icon(&icons::FILTER)
+                .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                    s.filter_column(i);
+                    tx.focus("rule-value", false);
+                }),
+        );
+    if c.kind != "title" {
+        let types = schema::TYPES
+            .iter()
+            .map(|&(kind, label)| {
+                MenuEntry::item(
+                    MenuItem::new(label)
+                        .key(format!("type-{kind}"))
+                        .lead(icon(kind_icon(kind), 16.0).color(look.muted()))
+                        .checked(c.kind == kind)
+                        .on_select(move |s: &mut App| s.retype_column(i, kind)),
+                )
+            })
+            .collect();
+        menu = menu
+            .separator()
+            .item(
+                MenuItem::new(format!("Type: {}", schema::type_name(&c.kind)))
+                    .key("col-type")
+                    .icon(kind_icon(&c.kind))
+                    .submenu(types, s.db.type_open)
+                    .on_submenu(|s: &mut App, open: bool| s.db.type_open = open),
+            )
+            .item(
+                MenuItem::new("Delete property")
+                    .key("col-delete")
+                    .icon(&icons::TRASH)
+                    .danger(true)
+                    .on_select(move |s: &mut App| s.ask_delete_column(i)),
+            );
+    }
+    menu.build(&look.k, layer)
+}
+
+/// The header's +: the types a new property can have.
+fn add_property_menu(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
+    let open = s.menu == Some(MenuAt::AddProperty);
+    let plus = row()
+        .key("db-col-add")
+        .w(ADD_W)
+        .shrink_by(0.0)
+        .h_full()
+        .center()
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label("New property")
+        .hover_fill(look.wash())
+        .child(icon(&icons::PLUS, 16.0).color(look.muted()))
+        .on_press(move |s: &mut App| {
+            s.menu = if open {
+                None
+            } else {
+                Some(MenuAt::AddProperty)
+            }
+        });
+    let mut menu = Menu::new("col-add")
+        .label("New property")
+        .trigger(plus)
+        .open(open)
+        .placement(Placement::BottomEnd)
+        .min_width(220.0)
+        .on_close(|s: &mut App| {
+            if s.menu == Some(MenuAt::AddProperty) {
+                s.menu = None;
+            }
+        });
+    for &(kind, label) in schema::TYPES {
+        menu = menu.item(
+            MenuItem::new(label)
+                .key(format!("new-{kind}"))
+                .lead(icon(kind_icon(kind), 16.0).color(look.muted()))
+                .on_select_tx(move |s: &mut App, tx: &mut Tx| s.add_property(kind, tx)),
+        );
+    }
+    menu.build(&look.k, layer)
 }
 
 /// A property type's mark, as Notion shows it beside property names.
@@ -758,8 +909,8 @@ fn rule_editor(s: &App, i: usize, rule: &filters::Rule, column: &Column, look: &
             text_input(&s.rule_edit, look.style(14.0, 20.0, 400.0))
                 .key("rule-value")
                 .w_full()
-                .h(32.0)
                 .px(8.0)
+                .py(6.0)
                 .radius(8.0)
                 .fill(look.wash())
                 .single_line()

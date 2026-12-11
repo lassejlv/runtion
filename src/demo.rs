@@ -215,6 +215,7 @@ fn roadmap_views() -> Vec<View> {
         sorts: None,
         group: None,
         shown: Vec::new(),
+        hidden: Vec::new(),
         date: None,
     };
     vec![
@@ -230,10 +231,12 @@ fn roadmap_views() -> Vec<View> {
         view("v-gallery", "Gallery", "gallery"),
         View {
             shown: vec!["name".into(), "owner".into()],
+            hidden: vec!["status".into(), "due".into(), "shipped".into()],
             ..view("v-list", "Owners", "table")
         },
         View {
             shown: vec!["name".into(), "status".into()],
+            hidden: vec!["owner".into(), "due".into(), "shipped".into()],
             ..view("v-items", "List", "list")
         },
     ]

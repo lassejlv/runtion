@@ -684,8 +684,49 @@ pub fn prop_value(
                     }
                 ))
                 .child(shown)
-                .on_press(move |s: &mut App| s.menu = if open { None } else { Some(m.clone()) });
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.menu = if open { None } else { Some(m.clone()) };
+                    s.option_query = rune::TextEdit::new("");
+                    if !open {
+                        tx.focus("opt-query", false);
+                    }
+                });
             let multi = col.kind == "multi_select";
+            let query = s.option_query.text.trim().to_owned();
+            let creates = !query.is_empty()
+                && col.kind != "status"
+                && !col
+                    .options
+                    .iter()
+                    .any(|(o, _)| o.eq_ignore_ascii_case(&query));
+            let find = row().w_full().px(4.0).pt(2.0).pb(4.0).child(
+                text_input(&s.option_query, look.style(14.0, 20.0, 400.0))
+                    .key("opt-query")
+                    .w_full()
+                    .px(8.0)
+                    .py(5.0)
+                    .radius(8.0)
+                    .fill(look.wash())
+                    .single_line()
+                    .color(look.text())
+                    .caret(look.fg(1.0), look.fg(0.18))
+                    .placeholder(
+                        if col.kind == "status" {
+                            "Search for an option"
+                        } else {
+                            "Search or add an option"
+                        },
+                        look.faint(),
+                    )
+                    .label("Search options")
+                    .on_edit(|s: &mut App| &mut s.option_query)
+                    .on_submit({
+                        let (n, t, current) = (n.clone(), target.clone(), value.chosen.clone());
+                        move |s: &mut App, tx: &mut Tx| {
+                            s.submit_option(t.as_deref(), &n, multi, &current, tx.clock())
+                        }
+                    }),
+            );
             let mut menu = Menu::new(match page {
                 None => format!("prop-menu-{name}"),
                 Some(p) => format!("prop-menu-{p}-{name}"),
@@ -695,8 +736,13 @@ pub fn prop_value(
             .open(open)
             .placement(Placement::BottomStart)
             .min_width(200.0)
-            .on_close(|s: &mut App| s.menu = None);
+            .on_close(|s: &mut App| s.menu = None)
+            .custom(find);
+            let low = query.to_lowercase();
             for (opt, tint) in &col.options {
+                if !opt.to_lowercase().contains(&low) {
+                    continue;
+                }
                 let chosen = value.chosen.contains(opt);
                 let (n, o, current, t) =
                     (n.clone(), opt.clone(), value.chosen.clone(), target.clone());
@@ -725,7 +771,18 @@ pub fn prop_value(
                         }),
                 );
             }
-            if !value.chosen.is_empty() && col.kind != "status" {
+            if creates {
+                let (n, t, current) = (n.clone(), target.clone(), value.chosen.clone());
+                menu = menu.item(
+                    MenuItem::new(format!("Create “{query}”"))
+                        .key("opt-create")
+                        .icon(&icons::PLUS)
+                        .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                            s.submit_option(t.as_deref(), &n, multi, &current, tx.clock())
+                        }),
+                );
+            }
+            if !value.chosen.is_empty() && col.kind != "status" && query.is_empty() {
                 let (n, t) = (n.clone(), target.clone());
                 menu = menu
                     .separator()

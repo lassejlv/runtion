@@ -1127,10 +1127,11 @@ fn sorts_stack_flip_and_come_off() {
     tap(&mut rt, "sort-0/sort-x-0");
     assert_eq!(rt.state.db.sorts, [(1, true)]);
     tap(&mut rt, "db-col-1");
+    tap(&mut rt, "col-sort-desc");
     assert_eq!(
         rt.state.db.sorts,
         [(1, false)],
-        "a header click sorts by that column alone"
+        "a header's menu sorts by that column alone"
     );
 }
 
@@ -1172,6 +1173,117 @@ fn filter_conditions_match_like_notions() {
         5,
         "a filter without a value lets all through"
     );
+}
+
+fn roadmap_columns(rt: &Runtime<App>) -> Vec<(String, String)> {
+    match rt.state.docs.get("roadmap").map(|d| &d.body) {
+        Some(notion::Body::Database { columns, .. }) => columns
+            .iter()
+            .map(|c| (c.name.clone(), c.kind.clone()))
+            .collect(),
+        _ => panic!("the roadmap is open"),
+    }
+}
+
+#[test]
+fn a_column_header_renames_sorts_and_filters_its_property() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "db-col-2");
+    assert_eq!(rt.state.menu, Some(MenuAt::Column(2)));
+    for _ in 0.."Owner".len() {
+        press(&mut rt, Key::Backspace, false);
+    }
+    type_text(&mut rt, "Lead");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.menu, None);
+    assert_eq!(roadmap_columns(&rt)[2].0, "Lead");
+    assert_eq!(roadmap_cell(&rt, "r1", 2).text, "Lasse", "the values stay");
+
+    tap(&mut rt, "db-col-3");
+    tap(&mut rt, "col-sort-desc");
+    assert_eq!(rt.state.db.sorts, [(3, false)]);
+    assert_eq!(rt.state.menu, None);
+
+    tap(&mut rt, "db-col-1");
+    tap(&mut rt, "col-filter");
+    assert_eq!(rt.state.db.rules.len(), 1);
+    assert_eq!(rt.state.db.rules[0].column, 1);
+    assert_eq!(rt.state.db.rule_open, Some(0));
+}
+
+#[test]
+fn properties_change_type_go_and_come() {
+    let mut rt = app(AppSpec {
+        init: App::demo,
+        setup: None,
+        ..spec()
+    })
+    .headless_runtime((1500.0, 760.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    settle(&mut rt);
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "db-col-2");
+    tap(&mut rt, "col-type");
+    assert!(rt.state.db.type_open, "the Type submenu opens");
+    tap(&mut rt, "type-select");
+    assert_eq!(roadmap_columns(&rt)[2].1, "select");
+
+    tap(&mut rt, "row-r4/c2/prop-menu-r4-Owner-trigger/choose-Owner");
+    assert_eq!(
+        rt.state.menu,
+        Some(MenuAt::Cell("r4".into(), "Owner".into()))
+    );
+    type_text(&mut rt, "Maja");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(
+        roadmap_cell(&rt, "r4", 2).text,
+        "Maja",
+        "a new option, picked"
+    );
+    match rt.state.docs.get("roadmap").map(|d| &d.body) {
+        Some(notion::Body::Database { columns, .. }) => {
+            assert!(columns[2].options.iter().any(|(o, _)| o == "Maja"));
+        }
+        _ => panic!("the roadmap is open"),
+    }
+
+    rt.state.db.sorts = vec![(3, true), (4, false)];
+    tap(&mut rt, "db-col-3");
+    tap(&mut rt, "col-delete");
+    assert_eq!(rt.state.confirm_prop, Some(3));
+    tap(&mut rt, "prop-delete-confirm");
+    assert_eq!(roadmap_columns(&rt).len(), 4);
+    assert!(roadmap_columns(&rt).iter().all(|(n, _)| n != "Due"));
+    assert_eq!(
+        rt.state.db.sorts,
+        [(3, false)],
+        "a sort on it goes, the next moves up"
+    );
+    assert_eq!(
+        roadmap_cell(&rt, "r1", 3).check,
+        Some(true),
+        "Shipped moved up too"
+    );
+
+    tap(&mut rt, "db-col-add");
+    tap(&mut rt, "new-date");
+    let cols = roadmap_columns(&rt);
+    assert_eq!(cols.last(), Some(&("Date".to_owned(), "date".to_owned())));
+    assert_eq!(
+        rt.state.menu,
+        Some(MenuAt::Column(4)),
+        "its menu opens to name it"
+    );
+    assert!(rt.find("db-col-4").is_some());
+}
+
+#[test]
+fn property_ids_match_across_views_and_data_sources() {
+    assert_eq!(notion::decode("D%5Bzw"), "D[zw");
+    assert_eq!(notion::decode("x%7B%60F"), "x{`F");
+    assert_eq!(notion::decode("title"), "title");
+    assert_eq!(notion::decode("100%"), "100%");
 }
 
 #[test]
@@ -1561,6 +1673,121 @@ fn comments_show_and_a_new_one_is_added() {
 }
 
 /// Every write against the real API, on a page made for the test and moved to the trash after.
+/// Property changes against a real database: `cargo test live_writes -- --ignored`.
+#[test]
+#[ignore = "talks to Notion"]
+fn live_writes_schema() {
+    use notion::{Client, PropValue};
+    use schema::Change;
+    let c = Client::new(App::token().expect("NOTION_TOKEN"));
+    let host = c
+        .workspace()
+        .expect("the workspace loads")
+        .into_iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(
+            &Parent::Page(host.id.clone()),
+            "title",
+            "Runtion schema test",
+        )
+        .expect("a page is made");
+    let result = (|| -> Result<(), String> {
+        let db = c.create_database(
+            &page.id,
+            "Schema test",
+            serde_json::json!({
+                "Name": { "title": {} },
+                "Notes": { "rich_text": {} },
+                "Tag": { "select": { "options": [{ "name": "A" }] } },
+            }),
+        )?;
+        let columns = |c: &Client| -> Result<Vec<notion::Column>, String> {
+            match c.open(&db, Kind::Database)?.body {
+                notion::Body::Database { columns, views, .. } => {
+                    for v in &views {
+                        for id in v.shown.iter().chain(&v.hidden) {
+                            assert!(
+                                columns.iter().any(|c| &c.id == id),
+                                "view property {id:?} names a column"
+                            );
+                        }
+                    }
+                    Ok(columns)
+                }
+                _ => Err("not a database".into()),
+            }
+        };
+        let source = match c.open(&db, Kind::Database)?.body {
+            notion::Body::Database { source, .. } => source,
+            _ => return Err("not a database".into()),
+        };
+        let change = |c: &Client, change: Change| -> Result<Vec<notion::Column>, String> {
+            let props = change.to_json(&columns(c)?).ok_or("no such column")?;
+            c.update_schema(&source, &props)?;
+            columns(c)
+        };
+        let at = |cols: &[notion::Column], name: &str| cols.iter().position(|c| c.name == name);
+        let cols = columns(&c)?;
+        assert!(
+            cols.iter().all(|c| !c.id.contains('%')),
+            "IDs read as views name them"
+        );
+        let notes = at(&cols, "Notes").ok_or("Notes")?;
+        let cols = change(
+            &c,
+            Change::Rename {
+                column: notes,
+                name: "Details".into(),
+            },
+        )?;
+        assert!(at(&cols, "Details").is_some() && at(&cols, "Notes").is_none());
+        let cols = change(
+            &c,
+            Change::Add {
+                name: "Points".into(),
+                kind: "number".into(),
+            },
+        )?;
+        let points = at(&cols, "Points").ok_or("Points was added")?;
+        assert_eq!(cols[points].kind, "number");
+        let details = at(&cols, "Details").ok_or("Details")?;
+        let cols = change(
+            &c,
+            Change::Retype {
+                column: details,
+                kind: "multi_select".into(),
+            },
+        )?;
+        assert_eq!(
+            cols[at(&cols, "Details").ok_or("Details")?].kind,
+            "multi_select"
+        );
+        let points = at(&cols, "Points").ok_or("Points")?;
+        let cols = change(&c, Change::Delete { column: points })?;
+        assert!(at(&cols, "Points").is_none(), "Points is gone");
+
+        let row = c.create_page(&Parent::Database(db.clone()), "Name", "A row")?;
+        c.set_prop(
+            &row.id,
+            "Tag",
+            "select",
+            &PropValue::Choose(Some("Fresh".into())),
+        )?;
+        let cols = columns(&c)?;
+        let tag = &cols[at(&cols, "Tag").ok_or("Tag")?];
+        assert!(
+            tag.options.iter().any(|(o, _)| o == "Fresh"),
+            "a row taking a new option adds it to the property"
+        );
+        Ok(())
+    })();
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
+    result.expect("every schema change lands");
+}
+
 /// `NOTION_TOKEN=… cargo test live_writes -- --ignored --nocapture`
 #[test]
 #[ignore = "talks to Notion"]

@@ -7,7 +7,7 @@ A database opens as a table: one row per page, one column per property.
 - **Open a row**: click it. It opens as a page with its properties listed above its content, and the toolbar's path leads back to the database.
 - **Search**: type in **Search** and press Return. Rows stay that hold every word you typed, in any column. Escape clears it.
 - **Filter**: **Filter** lists the properties. Pick one, then its condition (is, contains, is before, is empty, is checked, … as fits the property) and its value: a choice for statuses and selects, typed for anything else. Rows narrow as you type. Each filter shows as a pill under the bar; click it to change it or delete it. Every filter must match.
-- **Sort**: **Sort** lists the properties; add several and the first one wins, then the next. Click a sort's pill to flip it, × to take it off. Clicking a column's name sorts by that column alone: ascending, descending, then Notion's order. Numbers in text sort by value (Dag 2 before Dag 10) and dates by day.
+- **Sort**: **Sort** lists the properties; add several and the first one wins, then the next. Click a sort's pill to flip it, × to take it off. A column's menu sorts by that column alone. Numbers in text sort by value (Dag 2 before Dag 10) and dates by day.
 - **Reset** takes every filter and sort off. They stay while the database is open and apply to every layout; Notion's saved views keep their own.
 - **New row**: the **New** button, or Ctrl N (⌘N). It opens with its title ready to type.
 - **Tick a checkbox** right in the table; the row stays closed.
@@ -17,6 +17,12 @@ A database opens as a table: one row per page, one column per property.
 
 ![Filters and sorts](images/filters-dark.png)
 
+## Change the properties
+
+Click a column's name for its menu: type a new name and press Return to rename it, sort or filter by it, change its **Type** (text, number, select, multi-select, status, date, checkbox, URL, email, phone), or **Delete property** after a confirm. The **+** at the end of the header adds a property of the type you pick, named for its type and ready to rename. The table changes at once and reads the database again from Notion after the change lands. The title property can be renamed but keeps its type.
+
+![A column's menu](images/column-menu-light.png)
+
 ## Change a row's properties
 
 Open a row. Its properties are listed above its content, and most change in place:
@@ -24,8 +30,9 @@ Open a row. Its properties are listed above its content, and most change in plac
 | Property | How |
 | --- | --- |
 | Checkbox | Click it |
-| Select, status | Click the value and pick a choice (select also has **Clear**) |
+| Select, status | Click the value and pick a choice, or type to narrow the list and press Return (select also has **Clear**) |
 | Multi-select | Click the value and tick the choices |
+| A new select or multi-select choice | Type its name in the menu and press Return, or pick **Create**. Notion adds it to the property. Status choices are made in Notion |
 | Text, number, URL, email, phone | Click the value, type, press Return. Escape keeps the old value |
 | Date | The same, written as `YYYY-MM-DD` |
 

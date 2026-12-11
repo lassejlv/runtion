@@ -282,6 +282,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.confirm_trash.is_some() {
         trash_dialog(s, &look, &mut layer);
     }
+    if s.confirm_prop.is_some() {
+        delete_property_dialog(s, &look, &mut layer);
+    }
     if s.connect.is_some() {
         connect_dialog(s, &look, &mut layer);
     }
@@ -1822,6 +1825,43 @@ fn trash_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .width(420.0)
         .fit()
         .on_close(|s: &mut App| s.confirm_trash = None)
+        .footer(footer)
+        .build(k, layer);
+}
+
+fn delete_property_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
+    let k = &look.k;
+    let name = match (s.confirm_prop, s.current_doc().map(|d| &d.body)) {
+        (Some(i), Some(Body::Database { columns, .. })) => columns.get(i).map(|c| c.name.clone()),
+        _ => None,
+    };
+    let Some(name) = name else { return };
+    let footer = row()
+        .w_full()
+        .gap(8.0)
+        .child(spacer())
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.confirm_prop = None)
+                .build(k)
+                .key("prop-delete-cancel"),
+        )
+        .child(
+            Button::new("Delete property")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut App| s.delete_column())
+                .build(&danger_kit(look))
+                .key("prop-delete-confirm"),
+        );
+    Dialog::new("delete-property", "Delete property?")
+        .description(format!(
+            "“{name}” and its value in every row are deleted from the database."
+        ))
+        .open(true)
+        .width(420.0)
+        .fit()
+        .on_close(|s: &mut App| s.confirm_prop = None)
         .footer(footer)
         .build(k, layer);
 }

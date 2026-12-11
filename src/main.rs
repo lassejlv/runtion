@@ -20,6 +20,7 @@ mod filters;
 mod icons;
 mod notion;
 mod paste;
+mod schema;
 mod secret;
 mod style;
 mod tabs;
@@ -151,6 +152,9 @@ pub enum MenuAt {
     /// The database's Filter and Sort buttons' property lists.
     AddFilter,
     AddSort,
+    /// A column header's menu, by column, and the header's + for a new property.
+    Column(usize),
+    AddProperty,
     /// The emoji picker for the page's icon.
     Icon,
     /// The cover gallery.
@@ -178,6 +182,8 @@ pub struct DbView {
     /// The filter being edited, by index, and whether its conditions are listed.
     pub rule_open: Option<usize>,
     pub op_open: bool,
+    /// The column menu's Type submenu is open.
+    pub type_open: bool,
     /// The month a calendar view shows, when moved off the one it opened on.
     pub month: Option<(i32, u32)>,
     pub board: bool,
@@ -341,6 +347,12 @@ pub struct App {
     pub hover_block: Option<String>,
     pub title_edit: Option<TextEdit>,
     pub confirm_trash: Option<String>,
+    /// The column whose deletion waits for a yes.
+    pub confirm_prop: Option<usize>,
+    /// The name typed into an open column menu.
+    pub col_name: TextEdit,
+    /// What's typed into an open select menu: narrows the choices, or names a new one.
+    pub option_query: TextEdit,
     /// The page just moved to the trash, for Undo, until the time stored with it.
     pub trashed: Option<Trashed>,
     /// A property being typed into: its name and the draft.
@@ -413,6 +425,9 @@ impl App {
             recent: Vec::new(),
             view_loading: false,
             rule_edit: TextEdit::new(""),
+            confirm_prop: None,
+            col_name: TextEdit::new(""),
+            option_query: TextEdit::new(""),
             next_refresh: 0.0,
             next_sync: 0.0,
             quiet_sync: false,
@@ -1943,7 +1958,21 @@ impl App {
     /// Notion, filtered and sorted as the view says.
     pub fn select_view(&mut self, id: &str) {
         self.menu = None;
-        let Some(db) = self.current.clone() else {
+        let known = matches!(
+            self.current_doc().map(|d| &d.body),
+            Some(Body::Database { views, .. }) if views.iter().any(|v| v.id == id)
+        );
+        if !known {
+            return;
+        }
+        self.db.view = Some(id.to_owned());
+        self.reset_rules();
+        self.query_view();
+    }
+
+    /// Asks Notion for the rows of the saved view showing, through its filter and sorts.
+    fn query_view(&mut self) {
+        let (Some(db), Some(id)) = (self.current.clone(), self.db.view.clone()) else {
             return;
         };
         let Some(Body::Database {
@@ -1959,8 +1988,6 @@ impl App {
             return;
         };
         let (columns, source) = (columns.clone(), source.clone());
-        self.db.view = Some(id.to_owned());
-        self.reset_rules();
         if self.worker.is_some() && !source.is_empty() {
             self.view_loading = true;
             self.send(Job::QueryView {
@@ -2075,15 +2102,6 @@ impl App {
         if i < self.db.sorts.len() {
             self.db.sorts.remove(i);
         }
-    }
-
-    /// A column header's click: ascending, then descending, then unsorted.
-    pub fn sort_by(&mut self, column: usize) {
-        self.db.sorts = match self.db.sorts.as_slice() {
-            [(c, true)] if *c == column => vec![(column, false)],
-            [(c, false)] if *c == column => Vec::new(),
-            _ => vec![(column, true)],
-        };
     }
 
     /// A Notion link to a page we know opens here; anything else goes to the browser.
@@ -2260,8 +2278,21 @@ impl App {
                     return;
                 }
                 let id = doc.id.clone();
+                let open = self.current.as_deref() == Some(id.as_str());
+                if open
+                    && let Some(Body::Database { columns: old, .. }) =
+                        self.docs.get(&id).map(|d| &d.body)
+                    && let Body::Database { columns: new, .. } = &doc.body
+                {
+                    let (old, new) = (old.clone(), new.clone());
+                    self.follow_columns(&old, &new);
+                }
+                let database = matches!(doc.body, Body::Database { .. });
                 self.docs.insert(id.clone(), doc);
                 self.want_images(&id);
+                if open && database && self.db.view.is_some() {
+                    self.query_view();
+                }
             }
             Done::OpenFailed { seq, error } => {
                 if seq == self.seq {
@@ -2388,6 +2419,14 @@ impl App {
                     (Ok(_), None) => Err("No image cache".into()),
                 };
                 self.images.insert(url, loaded);
+            }
+            Done::Schema { doc, error } => {
+                if let Some(e) = error {
+                    self.say(format!("Couldn't change the property: {e}"), now);
+                }
+                if let Some(doc) = doc {
+                    self.apply(Done::Opened { seq: 0, doc }, now);
+                }
             }
             Done::WriteFailed(e) => self.say(format!("Couldn't save to Notion: {e}"), now),
         }
@@ -2726,6 +2765,12 @@ fn spec() -> AppSpec<App> {
                 s.close_filter();
                 s.add_filter(1, "status");
                 s.set_filter_value(1, "In progress");
+            }),
+            ("column-menu", |s| {
+                s.navigate("roadmap", true);
+                s.col_name = TextEdit::new("Owner");
+                s.menu = Some(MenuAt::Column(2));
+                s.db.type_open = true;
             }),
             ("row", |s| {
                 s.navigate("roadmap", true);

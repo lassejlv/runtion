@@ -94,7 +94,7 @@ jobs:
 
       - name: Test the macOS updater's bundle swap
         if: matrix.target == 'aarch64-apple-darwin'
-        run: cargo test --target ${{ matrix.target }} updater::
+        run: cargo test --target ${{ matrix.target }} updater
 
       - name: Apple signing credentials
         if: runner.os == 'macOS'

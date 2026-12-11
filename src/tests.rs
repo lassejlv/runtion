@@ -496,6 +496,80 @@ fn ctrl_k_without_a_selection_still_searches() {
     assert!(rt.state.palette.is_some());
 }
 
+fn hover(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_move(x, y);
+    settle(rt);
+}
+
+#[test]
+fn plus_in_the_gutter_adds_a_line_with_the_slash_menu() {
+    let mut rt = runtime();
+    hover(&mut rt, "b-h-t2");
+    tap(&mut rt, "add");
+    let made = editing(&rt).expect("a new line").to_owned();
+    let order = home_top(&rt);
+    let i = order.iter().position(|id| id == "h-t2").expect("h-t2");
+    assert_eq!(order[i + 1], made);
+    assert!(rt.state.slash_menu().is_some(), "the / menu is open");
+}
+
+#[test]
+fn a_click_on_the_handle_opens_the_menu_and_duplicate_copies() {
+    let mut rt = runtime();
+    hover(&mut rt, "b-h-t2");
+    tap(&mut rt, "handle");
+    assert_eq!(rt.state.menu, Some(MenuAt::Handle("h-t2".into())));
+    tap(&mut rt, "block-duplicate");
+    let order = home_top(&rt);
+    let i = order.iter().position(|id| id == "h-t2").expect("h-t2");
+    assert_eq!(
+        home_text(&rt, &order[i + 1]).to_plain(),
+        "Write the release notes"
+    );
+}
+
+#[test]
+fn dragging_the_handle_moves_the_block() {
+    let mut rt = runtime();
+    hover(&mut rt, "b-h-t3");
+    let (hx, hy) = rt.find("handle").expect("the handle shows");
+    let r = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("text") && e.path.contains("b-h-t1"))
+        .map(|e| e.rect)
+        .expect("h-t1");
+    let (tx, ty) = (r[0] + 40.0, r[1] + 3.0);
+    rt.pointer_down(hx, hy);
+    rt.frame(1.0 / 60.0);
+    for k in 1..=10 {
+        let f = k as f32 / 10.0;
+        rt.pointer_move(hx + (tx - hx) * f, hy + (ty - hy) * f);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(
+        rt.state
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.over == Some(("h-t1".into(), true))),
+        "{:?}",
+        rt.state.drag
+    );
+    assert!(rt.find("drop-line").is_some());
+    rt.pointer_up(tx, ty);
+    settle(&mut rt);
+    let order = home_top(&rt);
+    let i = order.iter().position(|id| id == "h-t1").expect("h-t1");
+    assert_eq!(
+        home_text(&rt, &order[i - 1]).to_plain(),
+        "Reply to the thread about the Linux build",
+        "the to-do now sits above h-t1"
+    );
+    assert!(!order.contains(&"h-t3".to_owned()));
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
@@ -935,6 +1009,11 @@ fn live_writes_round_trip() {
                 None,
             )?;
         }
+        let first = c.append_at(
+            &page.id,
+            &NewBlock::paragraph("First"),
+            &notion::Place::Start,
+        )?;
         let styled = c.append(&page.id, &NewBlock::paragraph("Styled"), None)?;
         let run = |text: &str| notion::Run {
             text: text.into(),
@@ -982,6 +1061,10 @@ fn live_writes_round_trip() {
             .and_then(|b| b.kind.text())
             .ok_or("the styled block is there")?;
         eprintln!("styled: {got:?}");
+        assert_eq!(
+            blocks[0].id, first.id,
+            "a block put at the start leads the page"
+        );
         let find = |text: &str| got.0.iter().find(|r| r.text == text);
         assert!(find("Bold").is_some_and(|r| r.bold));
         assert!(find("a link").is_some_and(|r| r.href.as_deref() == Some("https://example.com/")));
@@ -996,9 +1079,8 @@ fn live_writes_round_trip() {
         );
         assert!(got.is_editable());
         assert!(blocks.iter().any(|b| b.id == quote.id));
-        assert!(matches!(
-            blocks[2].kind,
-            BlockKind::Todo { checked: true, .. }
+        assert!(blocks.iter().any(
+            |b| b.id == todo.id && matches!(b.kind, BlockKind::Todo { checked: true, .. })
         ));
         let nested = c.append(&todo.id, &NewBlock::paragraph("Nested"), None)?;
         let doc = c.open(&page.id, Kind::Page)?;
@@ -1006,7 +1088,10 @@ fn live_writes_round_trip() {
             return Err("not a page".into());
         };
         assert!(
-            blocks[2].children.iter().any(|b| b.id == nested.id),
+            blocks
+                .iter()
+                .find(|b| b.id == todo.id)
+                .is_some_and(|t| t.children.iter().any(|b| b.id == nested.id)),
             "a block appended to a to-do sits inside it"
         );
         match c.add_comment(&page.id, "From the test") {

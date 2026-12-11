@@ -11,15 +11,15 @@ use rune_kit::{
     PopupItem, PopupList, Spinner, context_menu,
 };
 
-use crate::editing::{SLASH, editable};
+use crate::editing::{BlockRef, SLASH, editable};
 use crate::notion::{
-    Atom, Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text,
+    Atom, Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text, Tint,
 };
 use crate::view::{Look, block_menu_items, page_icon, reading_column_with};
 use crate::{App, MenuAt};
 use crate::{editor, icons};
 
-const HANDLE_W: f32 = 28.0;
+const HANDLE_W: f32 = 48.0;
 
 pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     let k = &look.k;
@@ -678,7 +678,8 @@ fn draft(s: &App, look: &Look, empty_page: bool) -> El {
         .on_escape(|s: &mut App, _: &mut Tx| s.cancel_draft())
 }
 
-/// A page's own block, with the hover handle in the gutter that opens its menu.
+/// A page's own block, with Notion's "+" and drag handle in the gutter while hovered: "+" adds
+/// a line below with the "/" menu, the handle opens the block menu or drags the block.
 fn top_level(
     s: &App,
     b: &Block,
@@ -690,26 +691,42 @@ fn top_level(
     let id = b.id.clone();
     let hovered = s.hover_block.as_deref() == Some(b.id.as_str());
     let open = s.menu == Some(MenuAt::Handle(b.id.clone()));
-    let handle = if hovered || open {
-        let mid = id.clone();
-        let button = IconButton::new(&icons::MORE_HORIZONTAL)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label("Block actions")
-            .expanded(open)
-            .on_press(move |s: &mut App| {
-                s.submenu = false;
-                s.menu = if open {
-                    None
-                } else {
-                    Some(MenuAt::Handle(mid.clone()))
-                };
-            })
-            .build(&look.k)
-            .key("handle");
+    let dragging = s
+        .drag
+        .as_ref()
+        .filter(|d| d.moved && d.id == b.id)
+        .is_some();
+    let gutter_btn = |key: &str, glyph: &'static rune::Icon, label: &str| {
+        row()
+            .key(key.to_owned())
+            .size(20.0, 24.0)
+            .center()
+            .radius(4.0)
+            .hover(look.wash())
+            .role("button")
+            .label(label.to_owned())
+            .child(icon(glyph, 16.0).color(look.faint()))
+    };
+    let handle = if hovered || open || dragging {
+        let (aid, gid) = (id.clone(), id.clone());
+        let add = gutter_btn("add", &icons::PLUS, "Add a block below")
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut App| s.add_below(&aid));
+        let grip = gutter_btn(
+            "handle",
+            &icons::GRIP_VERTICAL,
+            "Drag to move, click for the block menu",
+        )
+        .fill(if open {
+            look.wash()
+        } else {
+            Color::TRANSPARENT
+        })
+        .cursor(Cursor::Grab)
+        .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| s.drag_block(&gid, d, tx));
         let mut menu = Menu::new(format!("handle-menu-{}", b.id))
             .label("Block")
-            .trigger(button)
+            .trigger(grip)
             .open(open)
             .placement(Placement::BottomStart)
             .min_width(200.0)
@@ -722,29 +739,33 @@ fn top_level(
                 menu = menu.item(item);
             }
         }
-        menu.build(&look.k, layer)
+        row().gap(2.0).child(add).child(menu.build(&look.k, layer))
     } else {
         el()
     };
     let hid = id.clone();
     let mid = id.clone();
-    row()
+    let mut wrapper = row()
         .key(format!("b-{}", b.id))
         .w_full()
         .ml(-HANDLE_W)
+        .data(BlockRef(b.id.clone()))
         .child(
             row()
                 .key("gutter")
                 .w(HANDLE_W)
                 .h(30.0)
                 .shrink_by(0.0)
-                .center()
+                .center_y()
+                .justify_end()
+                .pr(2.0)
                 .child(handle),
         )
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
+                .opacity(if dragging { 0.4 } else { 1.0 })
                 .child(render_block(s, b, 0, number, first, look)),
         )
         .on_hover_change(move |s: &mut App, over: bool, tx: &mut Tx| {
@@ -759,7 +780,29 @@ fn top_level(
         .on_secondary_press(move |s: &mut App, at: rune::PointerPress, _: &mut Tx| {
             s.submenu = false;
             s.menu = Some(MenuAt::Block(mid.clone(), at));
-        })
+        });
+    if let Some(line) = drop_line(s, &b.id, look) {
+        wrapper = wrapper.child(line.ml(HANDLE_W));
+    }
+    wrapper
+}
+
+/// Where a dragged block will land, as a line along the top or bottom of block `id`.
+fn drop_line(s: &App, id: &str, look: &Look) -> Option<El> {
+    let (_, before) = s.drag.as_ref()?.over.as_ref().filter(|(t, _)| t == id)?;
+    let (top, bottom) = if *before {
+        (Some(-2.0), None)
+    } else {
+        (None, Some(-2.0))
+    };
+    Some(
+        el().key("drop-line")
+            .pin(Some(0.0), top, Some(0.0), bottom)
+            .h(3.0)
+            .radius(1.5)
+            .fill(look.tint(Tint::Blue).alpha(0.7))
+            .a11y_hidden(),
+    )
 }
 
 pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
@@ -912,7 +955,13 @@ fn render_blocks(s: &App, blocks: &[Block], depth: u8, look: &Look) -> Vec<El> {
         .iter()
         .enumerate()
         .map(|(i, b)| {
-            render_block(s, b, depth, numbering(blocks, i), i == 0, look).key(format!("b-{}", b.id))
+            let mut e = render_block(s, b, depth, numbering(blocks, i), i == 0, look)
+                .key(format!("b-{}", b.id))
+                .data(BlockRef(b.id.clone()));
+            if let Some(line) = drop_line(s, &b.id, look) {
+                e = e.child(line);
+            }
+            e
         })
         .collect()
 }

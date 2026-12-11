@@ -1374,20 +1374,32 @@ impl Client {
     }
 
     /// Adds a block to a page, at the end or right after `after`, and returns the block Notion made.
+    #[cfg(test)]
     pub fn append(&self, page: &str, new: &NewBlock, after: Option<&str>) -> Result<Block, String> {
+        let at = after.map_or(Place::End, |a| Place::After(a.to_owned()));
+        self.append_at(page, new, &at)
+    }
+
+    /// Adds a block inside `parent` (a page or a block) at `at`, and returns the block Notion made.
+    pub fn append_at(&self, parent: &str, new: &NewBlock, at: &Place) -> Result<Block, String> {
         let mut body = json!({ "children": [new.to_json()] });
-        if let Some(a) = after {
-            body["position"] = json!({ "type": "after_block", "after_block": { "id": a } });
+        match at {
+            Place::Start => body["position"] = json!({ "type": "start" }),
+            Place::After(a) => {
+                body["position"] = json!({ "type": "after_block", "after_block": { "id": a } })
+            }
+            Place::End => {}
         }
-        let v = self.send("PATCH", &format!("blocks/{page}/children"), Some(body))?;
+        let v = self.send("PATCH", &format!("blocks/{parent}/children"), Some(body))?;
         let results = v["results"].as_array().cloned().unwrap_or_default();
-        let made = match after {
-            Some(a) => results
+        let made = match at {
+            Place::After(a) => results
                 .iter()
-                .skip_while(|b| b["id"] != a)
+                .skip_while(|b| b["id"] != a.as_str())
                 .nth(1)
                 .or_else(|| results.iter().find(|b| b["type"] == new.kind)),
-            None => results.last(),
+            Place::Start => results.first(),
+            Place::End => results.last(),
         };
         made.map(Block::parse)
             .ok_or_else(|| "Notion didn't return the new block.".to_owned())
@@ -1612,6 +1624,14 @@ fn comment_author(c: &Value) -> String {
         .to_owned()
 }
 
+/// Where a new block goes among its parent's children.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    Start,
+    End,
+    After(String),
+}
+
 /// A block to write: what the last line, Return, "Turn into" and indenting make.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewBlock {
@@ -1638,7 +1658,12 @@ impl NewBlock {
 
     /// `b` written again with `text`, for blocks the API can't move or retype in place.
     pub fn like(b: &Block, text: Text) -> Option<NewBlock> {
-        let mut new = NewBlock::of_kind(b.kind.api_name()?, text);
+        let kind = match &b.kind {
+            BlockKind::Divider => "divider",
+            BlockKind::TableOfContents => "table_of_contents",
+            k => k.api_name()?,
+        };
+        let mut new = NewBlock::of_kind(kind, text);
         match &b.kind {
             BlockKind::Todo { checked, .. } => new.checked = *checked,
             BlockKind::Callout {

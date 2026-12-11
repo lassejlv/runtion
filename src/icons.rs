@@ -67,6 +67,11 @@ pub static COMMENT: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H17A4 4 0 0 1 21 7V14A3 3 0 0 1 18 17H15.75A1.5 1.5 0 0 0 14.55 17.6L12.8 19.93A1 1 0 0 1 11.2 19.93L9.45 17.6A1.5 1.5 0 0 0 8.25 17H6A3 3 0 0 1 3 14V7A4 4 0 0 1 7 3Z"/> <path d="M8 8H16"/> <path d="M8 12H13"/></g>"#,
 };
+pub static COPY: Icon = Icon {
+    name: "lunicons-copy",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.24A3 3 0 0 1 3 10V6a3 3 0 0 1 3-3h4a3 3 0 0 1 2.24 1"/> <rect x="8" y="8" width="12" height="12" rx="3"/></g>"#,
+};
 pub static DOWNLOAD: Icon = Icon {
     name: "lunicons-download",
     view: 24.0,
@@ -91,6 +96,11 @@ pub static FILTER: Icon = Icon {
     name: "lunicons-filter",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.17 5H17.83A1 1 0 0 1 18.59 6.65L14.12 11.86A.5.5 0 0 0 14 12.18V19A1 1 0 0 1 13 20H11A1 1 0 0 1 10 19V12.18A.5.5 0 0 0 9.88 11.86L5.41 6.65A1 1 0 0 1 6.17 5Z"/></g>"#,
+};
+pub static GRIP_VERTICAL: Icon = Icon {
+    name: "lunicons-grip-vertical",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="5" r="1"/> <circle cx="15" cy="5" r="1"/> <circle cx="9" cy="12" r="1"/> <circle cx="15" cy="12" r="1"/> <circle cx="9" cy="19" r="1"/> <circle cx="15" cy="19" r="1"/></g>"#,
 };
 pub static HEADING_1: Icon = Icon {
     name: "lunicons-heading-1",

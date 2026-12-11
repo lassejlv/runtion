@@ -240,6 +240,8 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Whether the window last drew dark, so the editor colours text for the theme on show.
     pub dark: std::cell::Cell<bool>,
+    /// A block being dragged by its handle.
+    pub drag: Option<editing::BlockDrag>,
     /// The link being typed for the selection in the block being edited.
     pub link_draft: Option<TextEdit>,
     /// The selection toolbar's text colours are showing.
@@ -317,6 +319,7 @@ impl App {
             editing: None,
             dark: std::cell::Cell::new(true),
             standin: None,
+            drag: None,
             link_draft: None,
             colors_open: false,
             slash_active: (String::new(), 0),
@@ -922,7 +925,7 @@ impl App {
             parent: page.clone(),
             page,
             new,
-            after,
+            at: after.map_or(notion::Place::End, notion::Place::After),
             temp,
         });
     }
@@ -1456,6 +1459,23 @@ impl App {
             .unwrap_or_default();
         if !url.is_empty() {
             tx.copy(&url);
+        }
+    }
+
+    /// Copies a link that opens the page scrolled to block `id`, as Notion's own does.
+    pub fn copy_block_link(&mut self, id: &str, tx: &mut Tx) {
+        self.menu = None;
+        let Some(page) = self.current.clone() else {
+            return;
+        };
+        let url = self
+            .docs
+            .get(&page)
+            .map(|d| d.url.clone())
+            .or_else(|| self.item(&page).map(|i| i.url.clone()))
+            .unwrap_or_default();
+        if !url.is_empty() {
+            tx.copy(format!("{url}#{}", id.replace('-', "")));
         }
     }
 

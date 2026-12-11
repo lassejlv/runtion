@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use rune::Waker;
 
 use crate::cache;
-use crate::notion::{Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent, PropValue, Text};
+use crate::notion::{
+    Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent, Place, PropValue, Text,
+};
 
 pub enum Job {
     Sync,
@@ -25,22 +27,22 @@ pub enum Job {
         kind: &'static str,
         text: Text,
     },
-    /// Adds `new` inside `parent` (the page or a block) after `after`, or at its end.
+    /// Adds `new` inside `parent` (the page or a block) at `at`.
     Append {
         page: String,
         parent: String,
         new: NewBlock,
-        after: Option<String>,
+        at: Place,
         temp: String,
     },
-    /// Writes `new` inside `parent` after `after` (or at its end), then deletes `old`: how a
-    /// block changes type or moves, which the API can't do in place.
+    /// Writes `new` inside `parent` at `at`, then deletes `old`: how a block changes type or
+    /// moves, which the API can't do in place.
     Replace {
         page: String,
         parent: String,
         old: String,
         new: NewBlock,
-        after: Option<String>,
+        at: Place,
         temp: String,
     },
     Delete {
@@ -187,6 +189,10 @@ impl Job {
     /// Swaps ids the app made up for the ones Notion gave back.
     fn resolve(self, ids: &HashMap<String, String>) -> Job {
         let r = |s: String| ids.get(&s).cloned().unwrap_or(s);
+        let place = |p: Place| match p {
+            Place::After(a) => Place::After(r(a)),
+            other => other,
+        };
         match self {
             Job::Check { block, checked } => Job::Check {
                 block: r(block),
@@ -201,13 +207,13 @@ impl Job {
                 page,
                 parent,
                 new,
-                after,
+                at,
                 temp,
             } => Job::Append {
                 page: r(page),
                 parent: r(parent),
                 new,
-                after: after.map(r),
+                at: place(at),
                 temp,
             },
             Job::Replace {
@@ -215,14 +221,14 @@ impl Job {
                 parent,
                 old,
                 new,
-                after,
+                at,
                 temp,
             } => Job::Replace {
                 page: r(page),
                 parent: r(parent),
                 old: r(old),
                 new,
-                after: after.map(r),
+                at: place(at),
                 temp,
             },
             Job::Delete { block } => Job::Delete { block: r(block) },
@@ -431,9 +437,9 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             page,
             parent,
             new,
-            after,
+            at,
             temp,
-        } => match client.append(&parent, &new, after.as_deref()) {
+        } => match client.append_at(&parent, &new, &at) {
             Ok(block) => Some(Done::Placed { page, temp, block }),
             Err(e) => failed(e),
         },
@@ -442,9 +448,9 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             parent,
             old,
             new,
-            after,
+            at,
             temp,
-        } => match client.append(&parent, &new, after.as_deref()) {
+        } => match client.append_at(&parent, &new, &at) {
             Ok(block) => {
                 let _ = client.delete_block(&old);
                 Some(Done::Placed { page, temp, block })

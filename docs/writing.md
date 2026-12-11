@@ -53,10 +53,19 @@ Click a to-do's box. Ticked items fade.
 
 ![The block menu](images/block-menu-light.png)
 
-Hover a block and use the **⋯** handle on its left, or right-click it:
+Hover a block and two buttons show on its left, as in Notion:
+
+- **+** adds an empty line below it with the **/** menu open.
+- **⋮⋮** opens the block menu when clicked (right-clicking the block does the same). Drag it to move the block: a blue line shows where it will land, before or after the block under the pointer, nested blocks included.
+
+The block menu has:
 
 - **Turn into**: text, heading 1–3, bulleted or numbered list, to-do, toggle, quote or callout. Notion's API can't change a block's type, so Runtion puts a new block of the new type in its place and removes the old one.
+- **Duplicate**: a copy right below.
+- **Copy link to block**: a link that opens the page at this block.
 - **Delete**: removes the block. Notion keeps it in the page history.
+
+Moving works the same way as turning into: the block is written again where you drop it, and the old one is deleted. Blocks with blocks inside them, images, code blocks and links to pages stay where they are, because the API can't write them again whole.
 
 ## Pages
 

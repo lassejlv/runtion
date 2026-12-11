@@ -1,9 +1,9 @@
 //! Writing on a page as in Notion: every text block is a field, and Return, Backspace, Delete,
 //! the arrows and Tab move text and the caret from block to block.
 
-use rune::{Icon, Key, KeyEvent, Mark, TextEdit, Tx};
+use rune::{Drag, Icon, Key, KeyEvent, Mark, Phase, TextEdit, Tx};
 
-use crate::notion::{self, Block, BlockKind, Body, NewBlock, Text, Tint};
+use crate::notion::{self, Block, BlockKind, Body, NewBlock, Place, Text, Tint};
 use crate::worker::Job;
 use crate::{App, Editing, editor, icons};
 
@@ -118,6 +118,18 @@ pub enum Caret {
     Start,
     End,
     At(usize),
+}
+
+/// Marks a block's element, so a point under the pointer finds its block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockRef(pub String);
+
+/// A block being dragged by its handle, and where it would land: before or after a block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockDrag {
+    pub id: String,
+    pub over: Option<(String, bool)>,
+    pub moved: bool,
 }
 
 /// Whether the editor can hold all of `b`'s text, so its field takes typing.
@@ -419,17 +431,29 @@ impl App {
     /// Puts `new` right after block `id`, beside it in the same parent, here and in Notion,
     /// and returns the id it has until Notion answers.
     fn insert_after(&mut self, id: &str, new: NewBlock) -> Option<String> {
+        self.insert_beside(id, false, new)
+    }
+
+    /// Puts `new` just before (or after) block `id`, in the same parent, here and in Notion,
+    /// and returns the id it has until Notion answers.
+    fn insert_beside(&mut self, id: &str, before: bool, new: NewBlock) -> Option<String> {
         let page = self.current.clone()?;
         let temp = self.next_temp();
         let blocks = self.current_blocks_mut()?;
         let path = notion::block_path(blocks, id)?;
         let (list, owner) = notion::list_at(blocks, &path);
-        list.insert(path[path.len() - 1] + 1, new.local(temp.clone()));
+        let i = path[path.len() - 1];
+        let at = match (before, i) {
+            (false, _) => Place::After(id.to_owned()),
+            (true, 0) => Place::Start,
+            (true, i) => Place::After(list[i - 1].id.clone()),
+        };
+        list.insert(if before { i } else { i + 1 }, new.local(temp.clone()));
         self.send(Job::Append {
             parent: owner.unwrap_or_else(|| page.clone()),
             page,
             new,
-            after: Some(id.to_owned()),
+            at,
             temp: temp.clone(),
         });
         Some(temp)
@@ -694,19 +718,10 @@ impl App {
             BlockKind::Toggle(_) => "toggle",
             _ => "paragraph",
         };
-        let above = self.current_blocks().and_then(|bs| {
-            let mut path = notion::block_path(bs, &id)?;
-            let last = path.len() - 1;
-            path[last] = path[last].checked_sub(1)?;
-            block_at(bs, &path).map(|b| b.id.clone())
-        });
-        if at == 0
-            && !tail.is_empty()
-            && let Some(above) = above
-        {
+        if at == 0 && !tail.is_empty() {
             let kind = if plainish { "paragraph" } else { next_kind };
             self.editing = Some(e);
-            self.insert_after(&above, NewBlock::of_kind(kind, Text::default()));
+            self.insert_beside(&id, true, NewBlock::of_kind(kind, Text::default()));
             return;
         }
         let new = if at == 0 {
@@ -928,10 +943,150 @@ impl App {
             parent: into.unwrap_or_else(|| page.to_owned()),
             old: id,
             new,
-            after,
+            at: after.map_or(Place::End, Place::After),
             temp: temp.clone(),
         });
         self.open_editor(&temp, Caret::At(at));
+    }
+
+    /// The "+" beside a block: an empty line below it, with the "/" menu open.
+    pub fn add_below(&mut self, id: &str) {
+        self.menu = None;
+        self.commit_edit();
+        let Some(made) = self.insert_after(id, NewBlock::paragraph("")) else {
+            return;
+        };
+        if self.open_editor(&made, Caret::Start)
+            && let Some(e) = self.editing.as_mut()
+        {
+            e.edit.insert("/");
+        }
+    }
+
+    /// "Duplicate" in the block menu: a copy right below.
+    pub fn duplicate_block(&mut self, id: &str) {
+        self.menu = None;
+        self.commit_edit();
+        let Some(b) = self.block(id) else { return };
+        let text = b.kind.text().cloned().unwrap_or_default();
+        if let Some(copy) = NewBlock::like(b, text) {
+            self.insert_after(id, copy);
+        }
+    }
+
+    /// The handle's gesture: a click opens the block menu, a drag moves the block to where it's
+    /// let go, before or after the block under the pointer.
+    pub fn drag_block(&mut self, id: &str, d: &mut Drag, tx: &mut Tx) {
+        match d.phase {
+            Phase::Down => {
+                self.drag = Some(BlockDrag {
+                    id: id.to_owned(),
+                    over: None,
+                    moved: false,
+                });
+            }
+            Phase::Move => {
+                let Some(drag) = self.drag.as_mut() else {
+                    return;
+                };
+                if !drag.moved && d.dx.abs().max(d.dy.abs()) < 4.0 {
+                    tx.live_only();
+                    return;
+                }
+                drag.moved = true;
+                self.menu = None;
+                let [x, y] = d.window_point();
+                tx.element_at(x, y, move |s: &mut App, picked, _| {
+                    let over = picked.and_then(|p| {
+                        let target = p.data::<BlockRef>()?.0.clone();
+                        let [_, top, _, h] = p.rect();
+                        Some((target, y < top + h / 2.0))
+                    });
+                    let ok = over.as_ref().is_some_and(|(t, _)| s.can_drop(t));
+                    if let Some(drag) = s.drag.as_mut() {
+                        drag.over = over.filter(|_| ok);
+                    }
+                });
+            }
+            Phase::Up => {
+                let Some(drag) = self.drag.take() else { return };
+                if d.cancelled() {
+                    return;
+                }
+                if !drag.moved {
+                    self.submenu = false;
+                    let open = self.menu == Some(crate::MenuAt::Handle(drag.id.clone()));
+                    self.menu = (!open).then(|| crate::MenuAt::Handle(drag.id.clone()));
+                } else if let Some((target, before)) = drag.over {
+                    self.move_block(&drag.id, &target, before, tx.clock());
+                }
+            }
+        }
+    }
+
+    /// Whether the block being dragged can land beside `target`: not on itself or inside itself.
+    fn can_drop(&self, target: &str) -> bool {
+        let Some(drag) = &self.drag else { return false };
+        target != drag.id
+            && self
+                .block(&drag.id)
+                .is_some_and(|b| notion::find_block(&b.children, target).is_none())
+    }
+
+    /// Moves block `id` just before or after `target`, in `target`'s parent. The API can't move
+    /// a block, so it's written again there and the old one deleted; a block with blocks inside
+    /// it, or one the app can't write (an image, a code block), stays where it is.
+    pub fn move_block(&mut self, id: &str, target: &str, before: bool, now: f64) {
+        if id == target {
+            return;
+        }
+        if self.editing.as_ref().is_some_and(|e| e.block == id) {
+            self.commit_edit();
+        }
+        let Some(page) = self.current.clone() else {
+            return;
+        };
+        let Some(b) = self.block(id) else { return };
+        if !b.children.is_empty() {
+            self.say(
+                "Notion can't move a block with blocks inside it. Move those first.",
+                now,
+            );
+            return;
+        }
+        let text = b.kind.text().cloned().unwrap_or_default();
+        let Some(new) = NewBlock::like(b, text) else {
+            self.say("Notion's API can't move this kind of block.", now);
+            return;
+        };
+        let temp = self.next_temp();
+        let Some(blocks) = self.current_blocks_mut() else {
+            return;
+        };
+        let Some(path) = notion::block_path(blocks, id) else {
+            return;
+        };
+        let (list, _) = notion::list_at(blocks, &path);
+        list.remove(path[path.len() - 1]);
+        let Some(tpath) = notion::block_path(blocks, target) else {
+            return;
+        };
+        let (list, owner) = notion::list_at(blocks, &tpath);
+        let i = tpath[tpath.len() - 1];
+        let at = match (before, i) {
+            (false, _) => Place::After(target.to_owned()),
+            (true, 0) => Place::Start,
+            (true, i) => Place::After(list[i - 1].id.clone()),
+        };
+        list.insert(if before { i } else { i + 1 }, new.local(temp.clone()));
+        self.send(Job::Replace {
+            parent: owner.unwrap_or_else(|| page.clone()),
+            page,
+            old: id.to_owned(),
+            new,
+            at,
+            temp,
+        });
     }
 
     /// "Turn into": Notion can't change a block's type, so a new block of the new type takes
@@ -979,7 +1134,7 @@ impl App {
             page,
             old: block.to_owned(),
             new,
-            after: Some(block.to_owned()),
+            at: Place::After(block.to_owned()),
             temp: temp.clone(),
         });
         if let Some(at) = caret {

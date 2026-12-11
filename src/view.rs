@@ -1459,6 +1459,31 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
                 .on_submenu(|s: &mut App, open| s.submenu = open),
         );
     }
+    let copyable = s
+        .current_doc()
+        .and_then(|d| match &d.body {
+            Body::Page { blocks, .. } => crate::notion::find_block(blocks, block).map(|b| {
+                crate::notion::NewBlock::like(b, crate::notion::Text::default()).is_some()
+            }),
+            Body::Database { .. } => None,
+        })
+        .unwrap_or(false);
+    if copyable {
+        let id = block.to_owned();
+        items.push(
+            MenuItem::new("Duplicate")
+                .key("block-duplicate")
+                .icon(&icons::COPY)
+                .on_select(move |s: &mut App| s.duplicate_block(&id)),
+        );
+    }
+    let id = block.to_owned();
+    items.push(
+        MenuItem::new("Copy link to block")
+            .key("block-link")
+            .icon(&icons::LINK)
+            .on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_block_link(&id, tx)),
+    );
     let id = block.to_owned();
     items.push(
         MenuItem::new("Delete")

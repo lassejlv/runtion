@@ -1546,13 +1546,32 @@ fn peek_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     } else {
         d.title.clone()
     };
-    body = body.child(
-        text(title)
-            .key("peek-title")
-            .font(look.style(20.0, 28.0, 500.0))
+    let title_style = look.style(20.0, 28.0, 500.0);
+    body = body.child(match &s.peek_title {
+        Some(edit) => text_input(edit, title_style)
+            .key("peek-title-editor")
+            .w_full()
+            .single_line()
             .color(look.fg(1.0))
-            .wrap(),
-    );
+            .caret(look.fg(1.0), look.fg(0.18))
+            .placeholder("Untitled", look.fg(0.3))
+            .label("Title")
+            .on_edit_opt(|s: &mut App| s.peek_title.as_mut())
+            .on_submit(|s: &mut App, _: &mut Tx| s.commit_peek_title())
+            .on_escape(|s: &mut App, _: &mut Tx| s.peek_title = None)
+            .on_focus_change(|s: &mut App, focused: bool, _: &mut Tx| {
+                if !focused {
+                    s.commit_peek_title();
+                }
+            }),
+        None => text(title)
+            .key("peek-title")
+            .font(title_style)
+            .color(look.fg(if d.title.trim().is_empty() { 0.3 } else { 1.0 }))
+            .wrap()
+            .cursor(Cursor::Text)
+            .on_press(|s: &mut App, tx: &mut Tx| s.start_peek_title(tx)),
+    });
     if let Body::Page { props, blocks } = &d.body {
         let mut list = col().key("peek-props").w_full().gap(2.0);
         for (name, value) in props {

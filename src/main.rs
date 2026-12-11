@@ -102,6 +102,19 @@ impl Palette {
     }
 }
 
+/// A board card on the move: which row, the lane under the pointer, and whether it has moved
+/// yet (a press that doesn't is a click).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardDrag {
+    pub row: String,
+    pub over: Option<String>,
+    pub moved: bool,
+}
+
+/// Marks a board lane by its value, so a point under the pointer finds the lane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaneRef(pub String);
+
 /// A property being typed into: on which page (`None`: the open one), which property, and
 /// the draft.
 pub struct PropEdit {
@@ -322,8 +335,11 @@ pub struct App {
     pub trashed: Option<Trashed>,
     /// A property being typed into: its name and the draft.
     pub prop_edit: Option<PropEdit>,
-    /// The row open in the side peek.
+    /// The row open in the side peek, and its title while it's being typed.
     pub peek: Option<String>,
+    pub peek_title: Option<TextEdit>,
+    /// A board card being dragged to another lane.
+    pub card_drag: Option<CardDrag>,
     pub peek_pane: PaneState,
     pub comments: HashMap<String, Comments>,
     pub comment_draft: TextEdit,
@@ -408,6 +424,8 @@ impl App {
             trashed: None,
             prop_edit: None,
             peek: None,
+            peek_title: None,
+            card_drag: None,
             peek_pane: PaneState::new(420.0).range(340.0, 640.0),
             comments: HashMap::new(),
             comment_draft: TextEdit::new(""),
@@ -668,7 +686,56 @@ impl App {
 
     pub fn close_peek(&mut self) {
         self.commit_prop_edit(0.0);
+        self.commit_peek_title();
         self.peek = None;
+    }
+
+    /// A card's gesture on a board: a click opens its row, a drag to another lane gives the
+    /// row that lane's value of property `column`.
+    pub fn drag_card(&mut self, row: &str, column: &str, d: &mut rune::Drag, tx: &mut Tx) {
+        match d.phase {
+            rune::Phase::Down => {
+                self.card_drag = Some(CardDrag {
+                    row: row.to_owned(),
+                    over: None,
+                    moved: false,
+                });
+            }
+            rune::Phase::Move => {
+                let Some(drag) = self.card_drag.as_mut() else {
+                    return;
+                };
+                if !drag.moved && d.dx.abs().max(d.dy.abs()) < 4.0 {
+                    tx.live_only();
+                    return;
+                }
+                drag.moved = true;
+                let [x, y] = d.window_point();
+                tx.element_at(x, y, |s: &mut App, picked, _| {
+                    let lane = picked.and_then(|p| p.data::<LaneRef>().map(|l| l.0.clone()));
+                    if let Some(drag) = s.card_drag.as_mut() {
+                        drag.over = lane;
+                    }
+                });
+            }
+            rune::Phase::Up => {
+                let Some(drag) = self.card_drag.take() else {
+                    return;
+                };
+                if d.cancelled() {
+                    return;
+                }
+                if !drag.moved {
+                    self.open_row(row);
+                    return;
+                }
+                let now = self.prop_cell(row, column).map(|c| c.text);
+                if let Some(lane) = drag.over.filter(|l| now.as_ref() != Some(l)) {
+                    let value = (!lane.is_empty()).then_some(lane);
+                    self.set_prop_on(Some(row), column, PropValue::Choose(value), tx.clock());
+                }
+            }
+        }
     }
 
     /// Opens a page here, or in a new tab when `new_tab` (Ctrl/Cmd held on the click).
@@ -1181,6 +1248,22 @@ impl App {
 
     pub fn new_page_in(&mut self, parent: Parent, tx: &mut Tx) {
         self.menu = None;
+        let temp = self.create_page(parent);
+        self.commit_edit();
+        if let Some(cur) = self.current.take() {
+            self.back.push(cur);
+        }
+        self.forward.clear();
+        self.current = Some(temp);
+        self.load = Load::Idle;
+        self.draft = TextEdit::new("");
+        self.draft_after = None;
+        self.start_title_edit(tx);
+    }
+
+    /// Makes an untitled page under `parent` (a row when it's a database), here and in Notion,
+    /// and returns the id it has until Notion answers.
+    fn create_page(&mut self, parent: Parent) -> String {
         let schema: Vec<notion::Column> = match &parent {
             Parent::Database(db) => match self.docs.get(db).map(|d| &d.body) {
                 Some(Body::Database { columns, .. }) => columns.clone(),
@@ -1265,16 +1348,46 @@ impl App {
                 temp: temp.clone(),
             });
         }
-        self.commit_edit();
-        if let Some(cur) = self.current.take() {
-            self.back.push(cur);
+        temp
+    }
+
+    /// A board lane's "New": a row in the open database with the lane's value, opened in the
+    /// side peek with its title ready to type.
+    pub fn add_row_in_lane(&mut self, column: &str, value: Option<String>, tx: &mut Tx) {
+        self.menu = None;
+        let Some(db) = self.current.clone() else {
+            return;
+        };
+        let temp = self.create_page(Parent::Database(db));
+        if let Some(v) = value {
+            self.set_prop_on(Some(&temp), column, PropValue::Choose(Some(v)), tx.clock());
         }
-        self.forward.clear();
-        self.current = Some(temp);
-        self.load = Load::Idle;
-        self.draft = TextEdit::new("");
-        self.draft_after = None;
-        self.start_title_edit(tx);
+        self.open_peek(&temp);
+        self.start_peek_title(tx);
+    }
+
+    /// Clicking the side peek's title: type a new one.
+    pub fn start_peek_title(&mut self, tx: &mut Tx) {
+        let Some(title) = self
+            .peek
+            .as_ref()
+            .and_then(|p| self.docs.get(p))
+            .map(|d| d.title.clone())
+        else {
+            return;
+        };
+        let mut edit = TextEdit::new(title.as_str());
+        edit.set_caret(title.len());
+        edit.focused = true;
+        self.peek_title = Some(edit);
+        tx.focus("peek-title-editor", false);
+    }
+
+    pub fn commit_peek_title(&mut self) {
+        let (Some(edit), Some(id)) = (self.peek_title.take(), self.peek.clone()) else {
+            return;
+        };
+        self.rename_page(&id, edit.text.trim().to_owned());
     }
 
     pub fn start_title_edit(&mut self, tx: &mut Tx) {
@@ -1301,7 +1414,12 @@ impl App {
         let Some(id) = self.current.clone() else {
             return;
         };
-        let title = edit.text.trim().to_owned();
+        self.rename_page(&id, edit.text.trim().to_owned());
+    }
+
+    /// Gives page `id` a new title, here (its tab, the sidebar, its row) and in Notion.
+    fn rename_page(&mut self, id: &str, title: String) {
+        let id = id.to_owned();
         let kind = self.kind_of(&id);
         let Some(doc) = self.docs.get_mut(&id) else {
             return;

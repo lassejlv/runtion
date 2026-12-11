@@ -1009,6 +1009,57 @@ fn a_row_opens_in_the_side_peek() {
 }
 
 #[test]
+fn dragging_a_card_to_another_lane_changes_its_status() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "view-v-board");
+    let (x, y) = rt.find("card-r4").expect("r4's card");
+    let (tx_, ty) = rt.find("lane-Done").expect("the Done lane");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    for k in 1..=10 {
+        let f = k as f32 / 10.0;
+        rt.pointer_move(x + (tx_ - x) * f, y + (ty - y) * f);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(
+        rt.state
+            .card_drag
+            .as_ref()
+            .is_some_and(|d| d.over.as_deref() == Some("Done"))
+    );
+    rt.pointer_up(tx_, ty);
+    settle(&mut rt);
+    assert_eq!(roadmap_cell(&rt, "r4", 1).text, "Done");
+    assert_eq!(rt.state.current.as_deref(), Some("roadmap"));
+}
+
+#[test]
+fn a_lanes_new_makes_a_row_in_that_lane() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "view-v-board");
+    tap(&mut rt, "lane-Done/lane-new");
+    let made = rt
+        .state
+        .peek
+        .clone()
+        .expect("the new row opens in the peek");
+    assert_eq!(roadmap_cell(&rt, &made, 1).text, "Done");
+    assert!(rt.state.peek_title.is_some(), "its title is ready to type");
+    rt.paste("Ship notarized builds");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(
+        rt.state.docs.get(&made).map(|d| d.title.as_str()),
+        Some("Ship notarized builds")
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");

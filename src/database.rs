@@ -356,7 +356,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .children((!views.is_empty()).then(|| view_tabs(s, views, view, look)))
                 .child(bar)
                 .child(match (grouped, view.map(|v| v.layout.as_str())) {
-                    (Some(g), _) => board(&shown, columns, g, look),
+                    (Some(g), _) => board(s, &shown, columns, g, look),
                     (None, Some("list")) => list(&shown, columns, &vis, look),
                     (None, Some("gallery")) => gallery(&shown, columns, &vis, look),
                     (None, Some("calendar")) => calendar(s, &shown, columns, view, look),
@@ -717,7 +717,7 @@ pub fn group_column(columns: &[crate::notion::Column]) -> Option<usize> {
 
 /// The rows as cards in one lane per choice of the grouping column, in Notion's order, with a
 /// lane for rows that have none.
-fn board(rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look) -> El {
+fn board(s: &App, rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look) -> El {
     let col_def = &columns[g];
     let mut lanes: Vec<(String, Option<crate::notion::Tint>)> = col_def.options.clone();
     for r in rows {
@@ -746,6 +746,10 @@ fn board(rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look
             tint: tint.or(Some(crate::notion::Tint::Gray)),
             ..crate::notion::Cell::default()
         };
+        let target = s
+            .card_drag
+            .as_ref()
+            .is_some_and(|d| d.moved && d.over.as_deref() == Some(name.as_str()));
         let mut lane = col()
             .key(format!("lane-{name}"))
             .w(260.0)
@@ -755,6 +759,15 @@ fn board(rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look
             .radius(14.0)
             .continuous_corners()
             .fill(look.wash())
+            .border(
+                1.5,
+                if target {
+                    look.tint(crate::notion::Tint::Blue).alpha(0.6)
+                } else {
+                    rune::Color::TRANSPARENT
+                },
+            )
+            .data(crate::LaneRef(name.clone()))
             .child(
                 row()
                     .h(28.0)
@@ -775,6 +788,11 @@ fn board(rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look
             } else {
                 r.title.clone()
             };
+            let lifted = s
+                .card_drag
+                .as_ref()
+                .is_some_and(|d| d.moved && d.row == r.id);
+            let column = col_def.name.clone();
             let mut card = col()
                 .key(format!("card-{}", r.id))
                 .w_full()
@@ -785,10 +803,13 @@ fn board(rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look
                 .fill(look.fg(if look.dark { 0.06 } else { 0.0 }))
                 .border(1.0, look.line())
                 .hover_fill(look.selected())
+                .opacity(if lifted { 0.45 } else { 1.0 })
                 .cursor(Cursor::Pointer)
                 .role("link")
                 .label(title.clone())
-                .on_press(move |s: &mut App| s.open_row(&id))
+                .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
+                    s.drag_card(&id, &column, d, tx)
+                })
                 .child(
                     text(title)
                         .font(look.style(14.0, 20.0, 500.0))
@@ -807,6 +828,33 @@ fn board(rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look
             }
             lane = lane.child(card);
         }
+        let (column, value) = (
+            col_def.name.clone(),
+            (!name.is_empty()).then(|| name.clone()),
+        );
+        lane = lane.child(
+            row()
+                .key("lane-new")
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .gap(6.0)
+                .center_y()
+                .radius(8.0)
+                .hover_fill(look.selected())
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("New")
+                .child(icon(&icons::PLUS, 14.0).color(look.faint()))
+                .child(
+                    text("New")
+                        .font(look.style(13.0, 18.0, 400.0))
+                        .color(look.faint()),
+                )
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.add_row_in_lane(&column, value.clone(), tx)
+                }),
+        );
         out = out.child(lane);
     }
     col().w_full().child(out).scroll_x()

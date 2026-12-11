@@ -1,6 +1,7 @@
 //! The shell: sidebar page tree, toolbar, menus, the search palette, the trash dialog and the
 //! comments pane. Pages are drawn in `blocks`, databases in `database`.
 
+use notra_ui as nu;
 use rune::tok::TextStyle;
 use rune::{
     Color, Cursor, Cx, El, SystemMaterial, Tx, WindowBackdrop, col, el, icon, oklch, row, spacer,
@@ -56,6 +57,8 @@ pub const TURN_INTO: [(&str, &str); 10] = [
 #[derive(Clone)]
 pub struct Look {
     pub k: Kit,
+    /// Notra UI's components in the app's colours.
+    pub t: notra_ui::Theme,
     pub ink: Color,
     pub dark: bool,
     /// The page's font and how much its text is scaled (small text reads at 14/16).
@@ -186,6 +189,36 @@ fn kit(dark: bool) -> Kit {
     k
 }
 
+/// Notra UI's anatomy in Runtion's colours: its neutral theme, flat fills, and our panel, ink,
+/// contrast and borders in place of Notra's.
+fn notra_theme(dark: bool, k: &Kit) -> notra_ui::Theme {
+    let hex = |h: &str| rune::color::hex(h).expect("a valid colour");
+    let mut t = notra_ui::Theme::neutral(dark).flat();
+    let (panel, ink) = if dark {
+        (hex("#111111"), hex("#EDEDED"))
+    } else {
+        (Color::WHITE, hex("#171717"))
+    };
+    let tone = |a: f32| notra_ui::mix(panel, ink, a);
+    let c = &mut t.c;
+    c.background = panel;
+    c.foreground = ink;
+    c.card = panel;
+    c.popover = if dark { hex("#1A1A1A") } else { Color::WHITE };
+    c.popover_foreground = ink;
+    c.primary = k.c.bg_contrast;
+    c.primary_foreground = k.c.text_contrast;
+    c.secondary = tone(0.08);
+    c.secondary_foreground = ink;
+    c.muted = tone(0.05);
+    c.muted_foreground = tone(0.56);
+    c.subtle_foreground = tone(0.7);
+    c.border = tone(if dark { 0.12 } else { 0.10 });
+    c.input = c.border;
+    c.ring = tone(0.4);
+    t
+}
+
 /// The page's alpha over the desktop: frosted where something blurs what's behind the window,
 /// solid where nothing would (X11, reduced transparency, or the setting off).
 fn page_alpha(s: &App, cx: &Cx<App>) -> f32 {
@@ -250,6 +283,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         dark,
         family: k.ty.body.family,
         scale: 1.0,
+        t: notra_theme(dark, &k),
         k,
     };
     let k = &look.k;
@@ -361,17 +395,18 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                         row()
                             .gap(8.0)
                             .child(
-                                Button::new("Try again")
+                                nu::Button::new("Try again")
+                                    .variant(nu::ButtonVariant::Outline)
                                     .on_press(|s: &mut App| s.reload())
-                                    .build(k)
+                                    .build(&look.t)
                                     .key("nav-retry"),
                             )
                             .children((s.token_source == Some(crate::TokenSource::Vault)).then(
                                 || {
-                                    Button::new("Use another token")
-                                        .variant(ButtonVariant::Ghost)
-                                        .on_press(|s: &mut App, tx: &mut Tx| s.open_connect(tx))
-                                        .build(k)
+                                    nu::Button::new("Use another token")
+                                        .variant(nu::ButtonVariant::Ghost)
+                                        .on_press_tx(|s: &mut App, tx: &mut Tx| s.open_connect(tx))
+                                        .build(&look.t)
                                         .key("nav-reconnect")
                                 },
                             )),
@@ -822,16 +857,15 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
         if kids {
             let id = id.clone();
             trailing = trailing.child(
-                IconButton::new(if open {
+                nu::Button::icon_only(if open {
                     &icons::CHEVRON_DOWN
                 } else {
                     &icons::CHEVRON_RIGHT
-                })
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .label(if open { "Collapse" } else { "Expand" })
-                .on_press(move |s: &mut App| s.toggle_expanded(&id))
-                .build(k)
+                }, if open { "Collapse" } else { "Expand" })
+                    .variant(nu::ButtonVariant::GhostMuted)
+                    .size(nu::ButtonSize::Xs)
+                    .on_press(move |s: &mut App| s.toggle_expanded(&id))
+                    .build(&look.t)
                 .key("disclosure"),
             );
         }
@@ -851,27 +885,31 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
     let nav = row()
         .key("history")
         .gap(2.0)
-        .child(
-            IconButton::new(&icons::CHEVRON_LEFT)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Back")
-                .help(format!("Back  {}", shortcut("[")))
+        .child(tip(
+            "Back",
+            &shortcut("["),
+            nu::Button::icon_only(&icons::CHEVRON_LEFT, "Back")
+                .variant(nu::ButtonVariant::GhostMuted)
                 .disabled(s.back.is_empty())
                 .on_press(|s: &mut App| s.go_back())
-                .build(k)
+                .build(&look.t)
                 .key("back"),
-        )
-        .child(
-            IconButton::new(&icons::CHEVRON_RIGHT)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Forward")
-                .help(format!("Forward  {}", shortcut("]")))
+            look,
+            layer,
+        ))
+        .child(tip(
+            "Forward",
+            &shortcut("]"),
+            nu::Button::icon_only(&icons::CHEVRON_RIGHT, "Forward")
+                .variant(nu::ButtonVariant::GhostMuted)
                 .disabled(s.forward.is_empty())
                 .on_press(|s: &mut App| s.go_forward())
-                .build(k)
+                .build(&look.t)
                 .key("forward"),
-        );
-    let tabs = tab_strip(s, look, tabs_width);
+            look,
+            layer,
+        ));
+    let tabs = tab_strip(s, look, tabs_width, layer);
     let mut trailing = row().key("toolbar-actions").gap(4.0).center_y();
     if s.load == Load::Loading || (s.sync == Sync::Loading && !s.items.is_empty()) {
         trailing = trailing.child(
@@ -888,28 +926,28 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
     };
     let kind = s.kind_of(&cur);
     if kind == Kind::Page {
-        trailing = trailing.child(
-            IconButton::new(&icons::COMMENT)
-                .variant(IconButtonVariant::GhostMuted)
-                .label(if s.comments_pane.is_open() {
-                    "Hide comments"
-                } else {
-                    "Comments"
-                })
-                .help(format!("Comments  {}", shortcut("Shift M")))
-                .expanded(s.comments_pane.is_open())
+        let label = if s.comments_pane.is_open() {
+            "Hide comments"
+        } else {
+            "Comments"
+        };
+        trailing = trailing.child(tip(
+            label,
+            &shortcut("Shift M"),
+            nu::Button::icon_only(&icons::COMMENT, label)
+                .variant(nu::ButtonVariant::GhostMuted)
                 .on_press(|s: &mut App| s.toggle_comments())
-                .build(k)
+                .build(&look.t)
                 .key("comments-toggle"),
-        );
+            look,
+            layer,
+        ));
     }
     let open = s.menu == Some(MenuAt::Page);
-    let more = IconButton::new(&icons::MORE_HORIZONTAL)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("More")
-        .expanded(open)
+    let more = nu::Button::icon_only(&icons::MORE_HORIZONTAL, "More")
+        .variant(nu::ButtonVariant::GhostMuted)
         .on_press(move |s: &mut App| s.menu = if open { None } else { Some(MenuAt::Page) })
-        .build(k)
+        .build(&look.t)
         .key("more");
     let (a, b, c, d, e) = (
         cur.clone(),
@@ -1110,7 +1148,7 @@ fn crumbs(s: &App, look: &Look) -> El {
 
 /// The tab bar: a tab per open page, the open one filled, each closing from its × under the
 /// pointer (while there's more than one), and + to start a new page in a new tab.
-fn tab_strip(s: &App, look: &Look, width: Option<f32>) -> El {
+fn tab_strip(s: &App, look: &Look, width: Option<f32>, layer: &mut Vec<El>) -> El {
     let k = &look.k;
     let n = s.tabs.list.len();
     let room = width.unwrap_or(600.0) - 40.0;
@@ -1182,15 +1220,25 @@ fn tab_strip(s: &App, look: &Look, width: Option<f32>) -> El {
         }
         strip = strip.child(tab);
     }
-    strip.child(
-        IconButton::new(&icons::PLUS)
-            .variant(IconButtonVariant::GhostMuted)
-            .label("New page in a new tab")
-            .help(format!("New tab  {}", shortcut("T")))
-            .on_press(|s: &mut App, tx: &mut Tx| s.new_tab_page(tx))
-            .build(k)
+    strip.child(tip(
+        "New tab",
+        &shortcut("T"),
+        nu::Button::icon_only(&icons::PLUS, "New page in a new tab")
+            .variant(nu::ButtonVariant::GhostMuted)
+            .on_press_tx(|s: &mut App, tx: &mut Tx| s.new_tab_page(tx))
+            .build(&look.t)
             .key("new-tab"),
-    )
+        look,
+        layer,
+    ))
+}
+
+/// A Notra tooltip over `trigger` while it's hovered: its name and its keys.
+fn tip(label: &str, keys: &str, trigger: El, look: &Look, layer: &mut Vec<El>) -> El {
+    nu::Tooltip::new(format!("tip-{}", label.to_lowercase().replace(' ', "-")), label)
+        .kbd(keys)
+        .trigger(trigger)
+        .build(&look.t, layer)
 }
 
 fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
@@ -1252,10 +1300,10 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                         .min_w(0.0),
                 )
                 .child(
-                    Button::new("Undo")
-                        .variant(ButtonVariant::Ghost)
+                    nu::Button::new("Undo")
+                        .variant(nu::ButtonVariant::Ghost)
                         .on_press(|s: &mut App| s.undo_trash())
-                        .build(k)
+                        .build(&look.t)
                         .key("undo"),
                 ),
         );
@@ -1280,12 +1328,11 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                         .min_w(0.0),
                 )
                 .child(
-                    IconButton::new(&icons::X)
-                        .variant(IconButtonVariant::GhostMuted)
-                        .control_size(ControlSize::Small)
-                        .label("Dismiss")
+                    nu::Button::icon_only(&icons::X, "Dismiss")
+                        .variant(nu::ButtonVariant::GhostMuted)
+                        .size(nu::ButtonSize::Xs)
                         .on_press(|s: &mut App| s.notice = None)
-                        .build(k)
+                        .build(&look.t)
                         .key("notice-close"),
                 ),
         );
@@ -1347,9 +1394,10 @@ fn problem(msg: &str, look: &Look) -> El {
             )
             .child(
                 row().pt(4.0).child(
-                    Button::new("Try again")
+                    nu::Button::new("Try again")
+                        .variant(nu::ButtonVariant::Outline)
                         .on_press(|s: &mut App| s.reload())
-                        .build(k)
+                        .build(&look.t)
                         .key("retry"),
                 ),
             ),
@@ -1484,11 +1532,9 @@ fn comment_row(s: &App, c: &crate::notion::Comment, look: &Look, layer: &mut Vec
     let hovered = s.hover_comment.as_deref() == Some(c.id.as_str());
     let actions = if c.mine && (hovered || open) {
         let (mid, eid, did) = (c.id.clone(), c.id.clone(), c.id.clone());
-        let button = IconButton::new(&icons::MORE_HORIZONTAL)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label("Comment actions")
-            .expanded(open)
+        let button = nu::Button::icon_only(&icons::MORE_HORIZONTAL, "Comment actions")
+            .variant(nu::ButtonVariant::GhostMuted)
+            .size(nu::ButtonSize::Xs)
             .on_press(move |s: &mut App| {
                 s.menu = if open {
                     None
@@ -1496,7 +1542,7 @@ fn comment_row(s: &App, c: &crate::notion::Comment, look: &Look, layer: &mut Vec
                     Some(MenuAt::Comment(mid.clone()))
                 };
             })
-            .build(k)
+            .build(&look.t)
             .key("comment-actions");
         let mut menu = Menu::new(format!("comment-menu-{}", c.id))
             .label("Comment")
@@ -1593,23 +1639,22 @@ fn peek_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         .gap(4.0)
         .center_y()
         .child(
-            IconButton::new(&icons::X)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Close peek")
+            nu::Button::icon_only(&icons::X, "Close peek")
+                .variant(nu::ButtonVariant::GhostMuted)
                 .on_press(|s: &mut App| s.close_peek())
-                .build(k)
+                .build(&look.t)
                 .key("peek-close"),
         )
         .child(spacer())
         .child(
-            Button::new("Open as page")
-                .variant(ButtonVariant::Ghost)
+            nu::Button::new("Open as page")
+                .variant(nu::ButtonVariant::Ghost)
                 .icon(&icons::EXTERNAL_LINK)
                 .on_press(move |s: &mut App| {
                     s.peek = None;
                     s.open_row(&open_id);
                 })
-                .build(k)
+                .build(&look.t)
                 .key("peek-open"),
         );
     let mut body = col().key("peek-body").w_full().px(20.0).pb(24.0).gap(14.0);
@@ -1766,13 +1811,13 @@ fn connect_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
             .color(look.text())
             .wrap()
     };
-    let open_integrations = Button::new("Open Notion integrations")
-        .variant(ButtonVariant::Outline)
+    let open_integrations = nu::Button::new("Open Notion integrations")
+        .variant(nu::ButtonVariant::Outline)
         .icon(&icons::EXTERNAL_LINK)
-        .on_press(|s: &mut App, tx: &mut Tx| {
+        .on_press_tx(|s: &mut App, tx: &mut Tx| {
             s.follow_link("https://www.notion.so/profile/integrations", tx)
         })
-        .build(k)
+        .build(&look.t)
         .key("connect-open");
     let field = rune_kit::TextInput::new(&c.edit)
         .placeholder("ntn_…")
@@ -1813,38 +1858,29 @@ fn connect_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .wrap(),
     );
     let connect = if c.checking {
-        Button::new("Checking…")
-            .variant(ButtonVariant::Loading)
-            .build(k)
+        nu::Button::new("Checking…")
+            .loading(true)
+            .build(&look.t)
             .key("connect-submit")
     } else {
-        Button::new("Connect")
-            .variant(ButtonVariant::Contrast)
+        nu::Button::new("Connect")
             .on_press(|s: &mut App| s.submit_connect())
-            .build(k)
+            .build(&look.t)
             .key("connect-submit")
     };
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .child(spacer())
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut App| s.connect = None)
-                .build(k)
-                .key("connect-cancel"),
-        )
-        .child(connect);
-    Dialog::new("connect", "Connect your Notion workspace")
+    nu::Dialog::new("connect")
+        .title("Connect your Notion workspace")
         .open(true)
         .width(480.0)
-        .fit()
-        .body_padded(false)
         .on_close(|s: &mut App| s.connect = None)
-        .child(body)
-        .footer(footer)
-        .build(k, layer);
+        .body(body)
+                .action(nu::Button::new("Cancel")
+                .variant(nu::ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.connect = None)
+                .build(&look.t)
+                .key("connect-cancel"),)
+        .action(connect)
+        .build(&look.t, layer);
 }
 
 /// The kit with its contrast button turned solid red: destructive confirms are filled, not ghost.
@@ -1878,32 +1914,23 @@ fn trash_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
     } else {
         format!("“{title}” goes to Notion's trash. You can restore it from there for 30 days.")
     };
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .child(spacer())
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut App| s.confirm_trash = None)
-                .build(k)
-                .key("trash-cancel"),
-        )
-        .child(
-            Button::new("Move to trash")
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut App, tx: &mut Tx| s.trash(tx.clock()))
-                .build(&danger_kit(look))
-                .key("trash-confirm"),
-        );
-    Dialog::new("trash", "Move to trash?")
+    nu::Dialog::new("trash")
+        .title("Move to trash?")
         .description(body)
         .open(true)
         .width(420.0)
-        .fit()
         .on_close(|s: &mut App| s.confirm_trash = None)
-        .footer(footer)
-        .build(k, layer);
+                .action(nu::Button::new("Cancel")
+                .variant(nu::ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.confirm_trash = None)
+                .build(&look.t)
+                .key("trash-cancel"),)
+        .action(nu::Button::new("Move to trash")
+                .variant(nu::ButtonVariant::Destructive)
+                .on_press_tx(|s: &mut App, tx: &mut Tx| s.trash(tx.clock()))
+                .build(&look.t)
+                .key("trash-confirm"),)
+        .build(&look.t, layer);
 }
 
 fn delete_property_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
@@ -1913,34 +1940,25 @@ fn delete_property_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         _ => None,
     };
     let Some(name) = name else { return };
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .child(spacer())
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut App| s.confirm_prop = None)
-                .build(k)
-                .key("prop-delete-cancel"),
-        )
-        .child(
-            Button::new("Delete property")
-                .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut App| s.delete_column())
-                .build(&danger_kit(look))
-                .key("prop-delete-confirm"),
-        );
-    Dialog::new("delete-property", "Delete property?")
+    nu::Dialog::new("delete-property")
+        .title("Delete property?")
         .description(format!(
             "“{name}” and its value in every row are deleted from the database."
         ))
         .open(true)
         .width(420.0)
-        .fit()
         .on_close(|s: &mut App| s.confirm_prop = None)
-        .footer(footer)
-        .build(k, layer);
+                .action(nu::Button::new("Cancel")
+                .variant(nu::ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.confirm_prop = None)
+                .build(&look.t)
+                .key("prop-delete-cancel"),)
+        .action(nu::Button::new("Delete property")
+                .variant(nu::ButtonVariant::Destructive)
+                .on_press(|s: &mut App| s.delete_column())
+                .build(&look.t)
+                .key("prop-delete-confirm"),)
+        .build(&look.t, layer);
 }
 
 fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {

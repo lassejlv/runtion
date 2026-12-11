@@ -1,5 +1,6 @@
 //! A page: its cover, icon, title and properties, then its blocks, then the line that adds more.
 
+use notra_ui as nu;
 use rune::text::{Link, Span};
 use rune::tok::TextStyle;
 use rune::{
@@ -1418,11 +1419,10 @@ fn render_block(
         BlockKind::Todo { text: t, checked } => {
             let id = b.id.clone();
             let checked = *checked;
-            let check = Checkbox::new(checked)
-                .label(t.to_plain())
-                .hide_label()
+            let check = nu::Checkbox::new(checked)
                 .on_toggle(move |s: &mut App| s.set_checked(&id, !checked))
-                .build(k)
+                .build(&look.t)
+                .label(t.to_plain())
                 .key("check");
             item_row(
                 marker(check),
@@ -1913,15 +1913,14 @@ fn capitalise(s: &str) -> String {
 
 fn disclosure(b: &Block, open: bool, look: &Look) -> El {
     let id = b.id.clone();
-    IconButton::new(if open {
+    nu::Button::icon_only(if open {
         &icons::CARET_DOWN
     } else {
         &icons::CARET_RIGHT
-    })
-    .variant(IconButtonVariant::GhostMuted)
-    .control_size(ControlSize::Small)
-    .label(if open { "Collapse" } else { "Expand" })
-    .on_press(move |s: &mut App| s.toggle_block(&id))
-    .build(&look.k)
+    }, if open { "Collapse" } else { "Expand" })
+        .variant(nu::ButtonVariant::GhostMuted)
+        .size(nu::ButtonSize::Xs)
+        .on_press(move |s: &mut App| s.toggle_block(&id))
+        .build(&look.t)
     .key("toggle")
 }

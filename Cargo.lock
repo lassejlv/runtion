@@ -2227,6 +2227,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "notra-ui-rune"
+version = "0.1.0"
+source = "git+https://github.com/lassejlv/notra-ui-rune?rev=bb4081ef4bb31acf990770716da967c97755dd71#bb4081ef4bb31acf990770716da967c97755dd71"
+dependencies = [
+ "rune",
+ "rune-headless",
+]
+
+[[package]]
 name = "num"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3874,6 +3883,7 @@ name = "runtion"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "notra-ui-rune",
  "rune",
  "rune-kit",
  "self-replace",

@@ -1,6 +1,7 @@
 //! Settings, in one window over the app: the theme and translucency, how new pages look, what
 //! opens at launch, updates, and the workspaces connected here. Each one is kept as it changes.
 
+use notra_ui as nu;
 use rune::{El, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Dialog, SegmentedControl, Switch};
 use serde::{Deserialize, Serialize};
@@ -105,93 +106,85 @@ pub fn settings_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         return;
     }
     let k = &look.k;
-    let theme = SegmentedControl::new(
-        &["System", "Light", "Dark"],
-        Some(match s.theme {
-            Theme::System => 0,
-            Theme::Light => 1,
-            Theme::Dark => 2,
-        }),
-    )
-    .label("Theme")
-    .on_pick(|s: &mut App, i: usize, _: &mut Tx| {
-        s.set_theme([Theme::System, Theme::Light, Theme::Dark][i.min(2)])
-    })
-    .build(k)
-    .key("set-theme");
-    let translucent = Switch::new(s.translucent)
-        .label("Translucent window")
-        .hide_label()
-        .flat()
-        .on_toggle(|s: &mut App| s.toggle_translucent())
-        .build(k)
-        .key("set-translucent");
-    let font = SegmentedControl::new(
-        &["Default", "Serif", "Mono"],
-        Some(match s.default_look.font {
-            Font::Default => 0,
-            Font::Serif => 1,
-            Font::Mono => 2,
-        }),
-    )
-    .label("Font")
-    .on_pick(|s: &mut App, i: usize, _: &mut Tx| {
-        s.set_default_look(|l| l.font = [Font::Default, Font::Serif, Font::Mono][i.min(2)])
-    })
-    .build(k)
-    .key("set-font");
-    let small = Switch::new(s.default_look.small)
-        .label("Small text")
-        .hide_label()
-        .flat()
-        .on_toggle(|s: &mut App| s.set_default_look(|l| l.small = !l.small))
-        .build(k)
-        .key("set-small");
-    let wide = Switch::new(s.default_look.wide)
-        .label("Full width")
-        .hide_label()
-        .flat()
-        .on_toggle(|s: &mut App| s.set_default_look(|l| l.wide = !l.wide))
-        .build(k)
-        .key("set-wide");
-    let startup = SegmentedControl::new(
-        &["Where I left off", "Home"],
-        Some(usize::from(s.startup == Startup::Home)),
-    )
-    .label("Open on launch")
-    .on_pick(|s: &mut App, i: usize, _: &mut Tx| {
-        s.set_startup(if i == 1 {
-            Startup::Home
-        } else {
-            Startup::LastPage
+    let theme = nu::SegmentedControl::new("set-theme")
+        .label("Theme")
+        .option("system", "System")
+        .option("light", "Light")
+        .option("dark", "Dark")
+        .selected(match s.theme {
+            Theme::System => "system",
+            Theme::Light => "light",
+            Theme::Dark => "dark",
         })
-    })
-    .build(k)
-    .key("set-startup");
-    let auto = Switch::new(s.auto_update)
-        .label("Install updates automatically")
-        .hide_label()
-        .flat()
-        .on_toggle(|s: &mut App| s.toggle_auto_update())
-        .build(k)
-        .key("set-auto-update");
-    let check = Button::new("Check now")
-        .variant(ButtonVariant::Outline)
-        .on_press(|s: &mut App, tx: &mut Tx| s.check_for_updates(tx.clock()))
-        .build(k)
+        .on_select(|s: &mut App, id: &str| {
+            s.set_theme(match id {
+                "light" => Theme::Light,
+                "dark" => Theme::Dark,
+                _ => Theme::System,
+            })
+        })
+        .build(&look.t);
+    let switch = |key: &'static str, on: bool, f: fn(&mut App)| {
+        nu::Switch::new(on).on_toggle(f).build(&look.t).key(key)
+    };
+    let translucent = switch("set-translucent", s.translucent, App::toggle_translucent);
+    let font = nu::SegmentedControl::new("set-font")
+        .label("Font")
+        .option("default", "Default")
+        .option("serif", "Serif")
+        .option("mono", "Mono")
+        .selected(match s.default_look.font {
+            Font::Default => "default",
+            Font::Serif => "serif",
+            Font::Mono => "mono",
+        })
+        .on_select(|s: &mut App, id: &str| {
+            s.set_default_look(|l| {
+                l.font = match id {
+                    "serif" => Font::Serif,
+                    "mono" => Font::Mono,
+                    _ => Font::Default,
+                }
+            })
+        })
+        .build(&look.t);
+    let small = switch("set-small", s.default_look.small, |s| {
+        s.set_default_look(|l| l.small = !l.small)
+    });
+    let wide = switch("set-wide", s.default_look.wide, |s| {
+        s.set_default_look(|l| l.wide = !l.wide)
+    });
+    let startup = nu::SegmentedControl::new("set-startup")
+        .label("Open on launch")
+        .option("last", "Where I left off")
+        .option("home", "Home")
+        .selected(if s.startup == Startup::Home { "home" } else { "last" })
+        .on_select(|s: &mut App, id: &str| {
+            s.set_startup(if id == "home" {
+                Startup::Home
+            } else {
+                Startup::LastPage
+            })
+        })
+        .build(&look.t);
+    let auto = switch("set-auto-update", s.auto_update, App::toggle_auto_update);
+    let check = nu::Button::new("Check now")
+        .variant(nu::ButtonVariant::Outline)
+        .on_press_tx(|s: &mut App, tx: &mut Tx| s.check_for_updates(tx.clock()))
+        .build(&look.t)
         .key("set-check");
     let workspace = s.workspace_name();
-    let connect = Button::new(if s.sync == Sync::Demo {
+    let connect = nu::Button::new(if s.sync == Sync::Demo {
         "Connect Notion…"
     } else {
         "Connect another…"
     })
-    .variant(ButtonVariant::Outline)
-    .on_press(|s: &mut App, tx: &mut Tx| {
+        .variant(nu::ButtonVariant::Outline)
+        .on_press_tx(|s: &mut App, tx: &mut Tx| {
         s.settings_open = false;
         s.open_connect(tx);
     })
-    .build(k)
+        .build(&look.t)
     .key("set-connect");
     let body = col()
         .key("settings")
@@ -256,29 +249,18 @@ pub fn settings_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
             )],
             look,
         ));
-    let footer = row().w_full().child(spacer()).child(
-        Button::new("Done")
-            .variant(ButtonVariant::Contrast)
-            .on_press(|s: &mut App| s.settings_open = false)
-            .build(k)
-            .key("settings-done"),
-    );
-    Dialog::new("settings-dialog", "Settings")
+    nu::Dialog::new("settings")
+        .title("Settings")
         .open(true)
         .width(560.0)
-        .fit()
-        .body_padded(false)
+        .scroll_body(true)
         .on_close(|s: &mut App| s.settings_open = false)
-        .child(
-            col()
-                .key("settings-scroll")
-                .w_full()
-                .max_h(460.0)
-                .child(body)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                }),
+        .body(body)
+        .action(
+            nu::Button::new("Done")
+                .on_press(|s: &mut App| s.settings_open = false)
+                .build(&look.t)
+                .key("settings-done"),
         )
-        .footer(footer)
-        .build(k, layer);
+        .build(&look.t, layer);
 }

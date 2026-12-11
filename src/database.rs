@@ -1,5 +1,6 @@
 //! A database as a table: filter, sort by any column, open a row, add a row.
 
+use notra_ui as nu;
 use rune::{Color, Cursor, El, Tx, col, el, icon, row, spacer, text, text_input};
 use rune_kit::{
     Button, ButtonVariant, Menu, MenuEntry, MenuItem, Placement, Popover, SegmentedControl,
@@ -114,18 +115,19 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .child(property_picker(s, columns, Picker::Filter, look, layer))
         .child(property_picker(s, columns, Picker::Sort, look, layer))
         .children(group_column(columns).filter(|_| views.is_empty()).map(|_| {
-            SegmentedControl::new(&["Table", "Board"], Some(usize::from(s.db.board)))
+            nu::SegmentedControl::new("db-layout")
                 .label("Layout")
-                .on_pick(|s: &mut App, i: usize, _: &mut Tx| s.db.board = i == 1)
-                .build(k)
-                .key("db-layout")
+                .option("table", "Table")
+                .option("board", "Board")
+                .selected(if s.db.board { "board" } else { "table" })
+                .on_select(|s: &mut App, id: &str| s.db.board = id == "board")
+                .build(&look.t)
         }))
         .child(
-            Button::new("New")
-                .variant(ButtonVariant::Contrast)
+            nu::Button::new("New")
                 .icon(&icons::PLUS)
-                .on_press(|s: &mut App, tx: &mut Tx| s.new_page(tx))
-                .build(k)
+                .on_press_tx(|s: &mut App, tx: &mut Tx| s.new_page(tx))
+                .build(&look.t)
                 .key("db-new"),
         );
 

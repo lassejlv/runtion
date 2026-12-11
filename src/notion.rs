@@ -676,6 +676,9 @@ pub enum Body {
         /// The data source the rows come from.
         #[serde(default)]
         source: String,
+        /// It sits inside a page, drawn there as a view, rather than being a page of its own.
+        #[serde(default)]
+        inline: bool,
     },
 }
 
@@ -1495,6 +1498,20 @@ impl Client {
 
     fn database(&self, id: &str) -> Result<Doc, String> {
         let (d, ds) = self.data_source(id)?;
+        self.database_doc(id, &d, ds)
+    }
+
+    /// Database `id` when it's inline (drawn inside its page), else `None`: a page's child
+    /// databases that are pages of their own show as links, so their rows aren't read.
+    pub fn inline_database(&self, id: &str) -> Result<Option<Doc>, String> {
+        let (d, ds) = self.data_source(id)?;
+        if d["is_inline"].as_bool() != Some(true) {
+            return Ok(None);
+        }
+        self.database_doc(id, &d, ds).map(Some)
+    }
+
+    fn database_doc(&self, id: &str, d: &Value, ds: String) -> Result<Doc, String> {
         let columns = self.columns(&ds)?;
         let views = self.views(id);
         let first = views.first();
@@ -1517,6 +1534,7 @@ impl Client {
                 rows,
                 views,
                 source: ds,
+                inline: d["is_inline"].as_bool() == Some(true),
             },
             edited: d["last_edited_time"]
                 .as_str()

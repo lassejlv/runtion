@@ -959,7 +959,7 @@ fn top_level(
                 .grow(1.0)
                 .min_w(0.0)
                 .opacity(if dragging { 0.4 } else { 1.0 })
-                .child(render_block(s, b, 0, number, first, look)),
+                .child(render_block(s, b, 0, number, first, look, layer)),
         )
         .on_hover_change(move |s: &mut App, over: bool, tx: &mut Tx| {
             if over {
@@ -1144,12 +1144,18 @@ fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look
     }
 }
 
-fn render_blocks(s: &App, blocks: &[Block], depth: u8, look: &Look) -> Vec<El> {
+fn render_blocks(
+    s: &App,
+    blocks: &[Block],
+    depth: u8,
+    look: &Look,
+    layer: &mut Vec<El>,
+) -> Vec<El> {
     blocks
         .iter()
         .enumerate()
         .map(|(i, b)| {
-            let mut e = render_block(s, b, depth, numbering(blocks, i), i == 0, look)
+            let mut e = render_block(s, b, depth, numbering(blocks, i), i == 0, look, layer)
                 .key(format!("b-{}", b.id))
                 .data(BlockRef(b.id.clone()));
             if let Some(line) = drop_line(s, &b.id, look) {
@@ -1160,13 +1166,13 @@ fn render_blocks(s: &App, blocks: &[Block], depth: u8, look: &Look) -> Vec<El> {
         .collect()
 }
 
-fn children(s: &App, b: &Block, depth: u8, look: &Look) -> Option<El> {
+fn children(s: &App, b: &Block, depth: u8, look: &Look, layer: &mut Vec<El>) -> Option<El> {
     (!b.children.is_empty()).then(|| {
         col()
             .key("children")
             .w_full()
             .gap(2.0)
-            .children(render_blocks(s, &b.children, depth + 1, look))
+            .children(render_blocks(s, &b.children, depth + 1, look, layer))
     })
 }
 
@@ -1174,16 +1180,24 @@ fn marker(content: El) -> El {
     row().w(24.0).h(24.0).shrink_by(0.0).center().child(content)
 }
 
-fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look: &Look) -> El {
+fn render_block(
+    s: &App,
+    b: &Block,
+    depth: u8,
+    number: usize,
+    first: bool,
+    look: &Look,
+    layer: &mut Vec<El>,
+) -> El {
     let k = &look.k;
     let body = look.body();
-    let item_row = |lead: El, t: &Text, color: Color| {
+    let mut item_row = |lead: El, t: &Text, color: Color| {
         let mut content = col()
             .grow(1.0)
             .min_w(0.0)
             .gap(2.0)
             .child(block_text(s, b, t, body, color, look));
-        if let Some(c) = children(s, b, depth, look) {
+        if let Some(c) = children(s, b, depth, look, layer) {
             content = content.child(c);
         }
         row().w_full().gap(2.0).child(lead).child(content)
@@ -1194,7 +1208,7 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                 .w_full()
                 .py(3.0)
                 .child(block_text(s, b, t, body, look.text(), look));
-            if let Some(ch) = children(s, b, depth, look) {
+            if let Some(ch) = children(s, b, depth, look, layer) {
                 c = c.child(ch.pl(24.0));
             }
             c
@@ -1221,7 +1235,7 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                         .child(marker(disclosure(b, open, look)))
                         .child(heading),
                 );
-                if open && let Some(ch) = children(s, b, depth, look) {
+                if open && let Some(ch) = children(s, b, depth, look, layer) {
                     c = c.child(ch.pl(26.0));
                 }
                 c
@@ -1275,7 +1289,7 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                 look,
             ));
             if open {
-                content = match children(s, b, depth, look) {
+                content = match children(s, b, depth, look, layer) {
                     Some(c) => content.child(c),
                     None => content.child(text("Empty toggle").font(body).color(look.faint())),
                 };
@@ -1301,7 +1315,7 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                     look.text(),
                     look,
                 ));
-            if let Some(c) = children(s, b, depth, look) {
+            if let Some(c) = children(s, b, depth, look, layer) {
                 content = content.child(c);
             }
             row()
@@ -1325,7 +1339,7 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                 look.text(),
                 look,
             ));
-            if let Some(c) = children(s, b, depth, look) {
+            if let Some(c) = children(s, b, depth, look, layer) {
                 content = content.child(c);
             }
             let lead = match ic {
@@ -1393,6 +1407,15 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
             .w_full()
             .py(10.0)
             .child(el().w_full().h(1.0).fill(look.line())),
+        BlockKind::ChildDatabase(_)
+            if s.docs.get(&b.id).is_some_and(|d| {
+                matches!(d.body, crate::notion::Body::Database { inline: true, .. })
+            }) =>
+        {
+            s.docs
+                .get(&b.id)
+                .map_or_else(el, |d| crate::database::inline(s, d, look, layer))
+        }
         BlockKind::ChildPage(title) | BlockKind::ChildDatabase(title) => {
             let kind = if matches!(b.kind, BlockKind::ChildDatabase(_)) {
                 Kind::Database
@@ -1486,17 +1509,19 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(2.0)
-                    .children(render_blocks(s, &c.children, depth, look))
+                    .children(render_blocks(s, &c.children, depth, look, layer))
             })),
-        BlockKind::Column => col()
-            .w_full()
-            .children(render_blocks(s, &b.children, depth, look)),
+        BlockKind::Column => {
+            col()
+                .w_full()
+                .children(render_blocks(s, &b.children, depth, look, layer))
+        }
         BlockKind::Image { url, caption } => image(s, url, caption, look),
         BlockKind::Synced => {
             col()
                 .w_full()
                 .gap(2.0)
-                .children(render_blocks(s, &b.children, depth, look))
+                .children(render_blocks(s, &b.children, depth, look, layer))
         }
         BlockKind::LinkToPage { id, kind } => {
             let item = s.item(id);

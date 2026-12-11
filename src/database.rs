@@ -49,21 +49,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             .as_ref()
             .and_then(|v| views.iter().find(|x| &x.id == v))
             .or(views.first());
-    // The columns the view shows, the title first, in the view's order.
-    let vis: Vec<usize> = match view.filter(|v| !v.shown.is_empty()) {
-        Some(v) => std::iter::once(0)
-            .chain(
-                v.shown
-                    .iter()
-                    .filter_map(|id| columns.iter().position(|c| &c.id == id).filter(|&i| i != 0)),
-            )
-            .chain((1..columns.len()).filter(|&i| {
-                let id = &columns[i].id;
-                id.is_empty() || !(v.shown.contains(id) || v.hidden.contains(id))
-            }))
-            .collect(),
-        None => (0..columns.len()).collect(),
-    };
+    let vis = shown_columns(columns, view);
     let view_group = || {
         view.and_then(|v| v.group.as_ref())
             .and_then(|g| columns.iter().position(|c| &c.id == g))
@@ -143,6 +129,86 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .key("db-new"),
         );
 
+    col()
+        .key("doc-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .child(
+            col()
+                .key(format!("doc-{}", d.id))
+                .w_full()
+                .max_w(READING_W + 2.0 * GUTTER + 320.0)
+                .px(GUTTER)
+                .pt(40.0)
+                .pb(120.0)
+                .gap(14.0)
+                .child(database_header(s, d, look, layer))
+                .children((!views.is_empty()).then(|| view_tabs(s, views, view, look)))
+                .child(bar)
+                .children(
+                    (!s.db.rules.is_empty() || !s.db.sorts.is_empty())
+                        .then(|| rules_row(s, columns, look, layer)),
+                )
+                .child(match (grouped, view.map(|v| v.layout.as_str())) {
+                    (Some(g), _) => board(s, &shown, columns, g, look),
+                    (None, Some("list")) => list(&shown, columns, &vis, look),
+                    (None, Some("gallery")) => gallery(&shown, columns, &vis, look),
+                    (None, Some("calendar")) => calendar(s, &shown, columns, view, look),
+                    _ => col()
+                        .key("db-table-scroll")
+                        .w_full()
+                        .child(table(s, &shown, columns, &vis, true, look, layer).children(
+                            shown.is_empty().then(|| {
+                                no_rows(
+                                    if rows.is_empty() {
+                                        "No pages yet"
+                                    } else {
+                                        "No rows match the filter"
+                                    },
+                                    look,
+                                )
+                            }),
+                        ))
+                        .scroll_x(),
+                }),
+        )
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+}
+
+/// The columns a view shows, by index: the title first, then the view's own list in its order,
+/// then any property newer than that list.
+pub fn shown_columns(columns: &[Column], view: Option<&crate::notion::View>) -> Vec<usize> {
+    match view.filter(|v| !v.shown.is_empty()) {
+        Some(v) => std::iter::once(0)
+            .chain(
+                v.shown
+                    .iter()
+                    .filter_map(|id| columns.iter().position(|c| &c.id == id).filter(|&i| i != 0)),
+            )
+            .chain((1..columns.len()).filter(|&i| {
+                let id = &columns[i].id;
+                id.is_empty() || !(v.shown.contains(id) || v.hidden.contains(id))
+            }))
+            .collect(),
+        None => (0..columns.len()).collect(),
+    }
+}
+
+/// Rows as Notion's table draws them: fixed-width columns, the header's menus (when
+/// `schema_menus`, for the open database), and values that change in place.
+fn table(
+    s: &App,
+    shown: &[&Row],
+    columns: &[Column],
+    vis: &[usize],
+    schema_menus: bool,
+    look: &Look,
+    layer: &mut Vec<El>,
+) -> El {
     // Fixed column widths, as Notion's table: the title wide, checkboxes narrow, and the table
     // scrolls sideways when it's wider than the page.
     let width = |i: usize| match (i, columns[i].kind.as_str()) {
@@ -152,7 +218,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     };
     let total: f32 = vis.iter().map(|&i| width(i)).sum();
     let mut head = row().key("db-head").w(total + ADD_W).h(36.0);
-    for &i in &vis {
+    for &i in vis {
         let c = &columns[i];
         let w = width(i);
         let sorted =
@@ -185,13 +251,20 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             );
         }
         let open = s.menu == Some(MenuAt::Column(i));
-        let trigger = row()
+        let cell = row()
             .key(format!("db-col-{i}"))
             .w(w)
             .shrink_by(0.0)
             .h_full()
             .px(12.0)
             .center_y()
+            .border_sides([0.0, 0.0, 1.0, 0.0], look.line())
+            .child(label);
+        if !schema_menus {
+            head = head.child(cell);
+            continue;
+        }
+        let trigger = cell
             .cursor(Cursor::Pointer)
             .role("button")
             .label(format!("{} property", c.name))
@@ -201,8 +274,6 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             } else {
                 Color::TRANSPARENT
             })
-            .border_sides([0.0, 0.0, 1.0, 0.0], look.line())
-            .child(label)
             .on_press(move |s: &mut App, tx: &mut Tx| {
                 if open {
                     s.close_column();
@@ -212,9 +283,11 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             });
         head = head.child(column_menu(s, i, c, trigger, look, layer));
     }
-    head = head.child(add_property_menu(s, look, layer));
+    if schema_menus {
+        head = head.child(add_property_menu(s, look, layer));
+    }
     let mut table = col().key("db-rows").w(total + ADD_W).child(head);
-    for r in &shown {
+    for r in shown {
         let id = r.id.clone();
         let mut line = row()
             .key(format!("row-{}", r.id))
@@ -232,7 +305,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 r.title.clone()
             })
             .on_press(move |s: &mut App| s.open_row(&id));
-        for &i in &vis {
+        for &i in vis {
             let content = if i == 0 {
                 let title = if r.title.trim().is_empty() {
                     "Untitled".to_owned()
@@ -334,59 +407,112 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         }
         table = table.child(line);
     }
-    if shown.is_empty() {
-        let msg = if rows.is_empty() {
-            "No pages yet"
-        } else {
-            "No rows match the filter"
-        };
-        table = table.child(
-            row()
-                .key("db-empty")
-                .w_full()
-                .h(44.0)
-                .px(12.0)
-                .center_y()
-                .child(text(msg).font(k.ty.ui).color(look.muted())),
-        );
-    }
-    col()
-        .key("doc-scroll")
+    table
+}
+
+/// How many rows an inline database shows before "more" opens it.
+const INLINE_ROWS: usize = 25;
+
+/// A database inside a page, as Notion draws an inline one: its title, which opens it, and its
+/// first view's rows as a table, list or gallery, each row opening or changing in place.
+pub fn inline(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
+    let Body::Database {
+        columns,
+        rows,
+        views,
+        ..
+    } = &d.body
+    else {
+        return el();
+    };
+    let view = views.first();
+    let vis = shown_columns(columns, view);
+    let shown: Vec<&Row> = rows.iter().take(INLINE_ROWS).collect();
+    let title = if d.title.trim().is_empty() {
+        "Untitled".to_owned()
+    } else {
+        d.title.clone()
+    };
+    let open = |key: &str, label: String| {
+        let (id, t) = (d.id.clone(), d.title.clone());
+        row()
+            .key(key.to_owned())
+            .h(30.0)
+            .px(6.0)
+            .ml(-6.0)
+            .gap(8.0)
+            .center_y()
+            .radius(8.0)
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("link")
+            .label(label)
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                s.open_child_block(&t, &id, crate::notion::Kind::Database, tx.mods().cmd)
+            })
+    };
+    let head = row()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .items_center()
+        .gap(10.0)
+        .center_y()
         .child(
-            col()
-                .key(format!("doc-{}", d.id))
-                .w_full()
-                .max_w(READING_W + 2.0 * GUTTER + 320.0)
-                .px(GUTTER)
-                .pt(40.0)
-                .pb(120.0)
-                .gap(14.0)
-                .child(database_header(s, d, look, layer))
-                .children((!views.is_empty()).then(|| view_tabs(s, views, view, look)))
-                .child(bar)
-                .children(
-                    (!s.db.rules.is_empty() || !s.db.sorts.is_empty())
-                        .then(|| rules_row(s, columns, look, layer)),
-                )
-                .child(match (grouped, view.map(|v| v.layout.as_str())) {
-                    (Some(g), _) => board(s, &shown, columns, g, look),
-                    (None, Some("list")) => list(&shown, columns, &vis, look),
-                    (None, Some("gallery")) => gallery(&shown, columns, &vis, look),
-                    (None, Some("calendar")) => calendar(s, &shown, columns, view, look),
-                    _ => col()
-                        .key("db-table-scroll")
-                        .w_full()
-                        .child(table)
-                        .scroll_x(),
-                }),
+            open("inline-open", format!("Open {title}"))
+                .child(page_icon(
+                    &d.icon,
+                    crate::notion::Kind::Database,
+                    18.0,
+                    look,
+                ))
+                .child(
+                    text(title.clone())
+                        .font(look.style(16.0, 24.0, 600.0))
+                        .color(look.text())
+                        .truncate(),
+                ),
         )
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })
+        .children(view.filter(|_| views.len() > 1).map(|v| {
+            text(v.name.clone())
+                .font(look.style(13.0, 18.0, 500.0))
+                .color(look.muted())
+        }));
+    let body = match view.map(|v| v.layout.as_str()) {
+        Some("list") => list(&shown, columns, &vis, look),
+        Some("gallery") => gallery(&shown, columns, &vis, look),
+        _ => col()
+            .key("inline-scroll")
+            .w_full()
+            .child(
+                table(s, &shown, columns, &vis, false, look, layer)
+                    .children(rows.is_empty().then(|| no_rows("No pages yet", look))),
+            )
+            .scroll_x(),
+    };
+    let more = rows.len().saturating_sub(INLINE_ROWS);
+    col()
+        .key(format!("inline-{}", d.id))
+        .w_full()
+        .my(8.0)
+        .gap(6.0)
+        .child(head)
+        .child(body)
+        .children((more > 0).then(|| {
+            open("inline-more", format!("{more} more rows")).child(
+                text(format!("{more} more"))
+                    .font(look.style(14.0, 20.0, 400.0))
+                    .color(look.muted()),
+            )
+        }))
+}
+
+/// The line a table shows when no row is there to show.
+fn no_rows(msg: &str, look: &Look) -> El {
+    row()
+        .key("db-empty")
+        .w_full()
+        .h(44.0)
+        .px(12.0)
+        .center_y()
+        .child(text(msg).font(look.k.ty.ui).color(look.muted()))
 }
 
 /// The width of the table's last column, the header's + for a new property.

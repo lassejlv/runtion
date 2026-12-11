@@ -28,6 +28,7 @@ pub fn items() -> Vec<Item> {
         item("journal", P, "Journal", Some("📓"), top()),
         item("journal-dec-10", P, "December 10", None, under("journal")),
         item("journal-dec-09", P, "December 9", None, under("journal")),
+        item("books", D, "Books", None, under("reading")),
         item("trip", P, "Trip to Lisbon", Some("✈️"), top()),
         item("trip-packing", P, "Packing", Some("🎒"), under("trip")),
         item("recipes", P, "Recipes", Some("🍝"), top()),
@@ -40,6 +41,13 @@ pub fn items() -> Vec<Item> {
         ("r5", "Image blocks"),
     ] {
         v.push(item(id, P, title, None, Parent::Database("roadmap".into())));
+    }
+    for (id, title) in [
+        ("bk1", "The Design of Everyday Things"),
+        ("bk2", "A Philosophy of Software Design"),
+        ("bk3", "Kristin Lavransdatter"),
+    ] {
+        v.push(item(id, P, title, None, Parent::Database("books".into())));
     }
     v
 }
@@ -139,11 +147,12 @@ pub fn doc(id: &str) -> Option<Doc> {
             vec![
                 b("rl-p", K::Paragraph(t("Books and long reads for the winter."))),
                 b("rl-toc", K::TableOfContents),
+                b("books", K::ChildDatabase("Books".into())),
                 b("rl-table", K::Table { header_row: true }).with(vec![
-                    b("rl-r0", K::TableRow(vec![t("Title"), t("Author"), t("Status")])),
-                    b("rl-r1", K::TableRow(vec![t("The Design of Everyday Things"), t("Don Norman"), t("Reading")])),
-                    b("rl-r2", K::TableRow(vec![t("A Philosophy of Software Design"), t("John Ousterhout"), t("Done")])),
-                    b("rl-r3", K::TableRow(vec![t("Kristin Lavransdatter"), t("Sigrid Undset"), t("Next")])),
+                    b("rl-r0", K::TableRow(vec![t("Long read"), t("By"), t("Minutes")])),
+                    b("rl-r1", K::TableRow(vec![t("Out of the Tar Pit"), t("Moseley and Marks"), t("60")])),
+                    b("rl-r2", K::TableRow(vec![t("The Rise of Worse Is Better"), t("Richard Gabriel"), t("20")])),
+                    b("rl-r3", K::TableRow(vec![t("Notes on Distributed Systems for Young Bloods"), t("Jeff Hodges"), t("15")])),
                 ]),
                 b("rl-h", K::Heading { level: 2, text: t("This month"), toggle: false }),
                 b("rl-n1", K::Numbered(t("Finish the chapter on affordances"))),
@@ -180,9 +189,39 @@ pub fn doc(id: &str) -> Option<Doc> {
                 rows: roadmap_rows(),
                 views: roadmap_views(),
                 source: "roadmap-source".into(),
+                inline: false,
             },
             edited: String::new(),
         },
+        "books" => Doc {
+            id: "books".into(),
+            title: "Books".into(),
+            icon: Icon::None,
+            url: "https://www.notion.so/books".into(),
+            cover: None,
+            title_prop: "Title".into(),
+            schema: Vec::new(),
+            body: Body::Database {
+                columns: book_columns(),
+                rows: book_rows(),
+                views: Vec::new(),
+                source: "books-source".into(),
+                inline: true,
+            },
+            edited: String::new(),
+        },
+        "bk1" | "bk2" | "bk3" => {
+            let row = book_rows().into_iter().find(|r| r.id == id)?;
+            let columns = book_columns();
+            let mut d = page(id, &row.title, None, Vec::new());
+            d.title_prop = "Title".into();
+            d.body = Body::Page {
+                props: columns.iter().zip(row.cells).skip(1).map(|(c, v)| (c.name.clone(), v)).collect(),
+                blocks: Vec::new(),
+            };
+            d.schema = columns;
+            d
+        }
         "r1" | "r2" | "r3" | "r4" | "r5" => {
             let row = roadmap_rows().into_iter().find(|r| r.id == id)?;
             let columns = roadmap_columns();
@@ -197,6 +236,84 @@ pub fn doc(id: &str) -> Option<Doc> {
         }
         _ => return None,
     })
+}
+
+const SHELF: [(&str, Tint); 3] = [
+    ("Reading", Tint::Blue),
+    ("Next", Tint::Yellow),
+    ("Done", Tint::Green),
+];
+
+/// An inline database on the reading list.
+fn book_columns() -> Vec<Column> {
+    vec![
+        Column {
+            id: "title".into(),
+            name: "Title".into(),
+            kind: "title".into(),
+            options: Vec::new(),
+        },
+        Column {
+            id: "author".into(),
+            name: "Author".into(),
+            kind: "rich_text".into(),
+            options: Vec::new(),
+        },
+        Column {
+            id: "shelf".into(),
+            name: "Shelf".into(),
+            kind: "select".into(),
+            options: SHELF
+                .iter()
+                .map(|(n, t)| ((*n).to_owned(), Some(*t)))
+                .collect(),
+        },
+    ]
+}
+
+fn book_rows() -> Vec<Row> {
+    [
+        (
+            "bk1",
+            "The Design of Everyday Things",
+            "Don Norman",
+            "Reading",
+        ),
+        (
+            "bk2",
+            "A Philosophy of Software Design",
+            "John Ousterhout",
+            "Done",
+        ),
+        ("bk3", "Kristin Lavransdatter", "Sigrid Undset", "Next"),
+    ]
+    .into_iter()
+    .map(|(id, title, author, shelf)| Row {
+        id: id.into(),
+        title: title.into(),
+        icon: Icon::None,
+        cells: vec![
+            Cell {
+                text: title.into(),
+                kind: "title".into(),
+                ..Cell::default()
+            },
+            Cell {
+                text: author.into(),
+                raw: author.into(),
+                kind: "rich_text".into(),
+                ..Cell::default()
+            },
+            Cell {
+                text: shelf.into(),
+                tint: SHELF.iter().find(|(n, _)| *n == shelf).map(|(_, t)| *t),
+                kind: "select".into(),
+                chosen: vec![shelf.into()],
+                ..Cell::default()
+            },
+        ],
+    })
+    .collect()
 }
 
 const STATUSES: [(&str, Tint); 3] = [

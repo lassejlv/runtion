@@ -131,6 +131,10 @@ pub enum Job {
     Comments {
         page: String,
     },
+    /// A page's child database: read when it's inline, to draw in the page.
+    Inline {
+        id: String,
+    },
     EditComment {
         id: String,
         text: Text,
@@ -201,6 +205,10 @@ pub enum Done {
     Image {
         url: String,
         bytes: Result<Vec<u8>, String>,
+    },
+    /// An inline database a page holds, read to draw in it.
+    Inline {
+        doc: Doc,
     },
     /// A database's properties changed (or not, with the error), and the database read again.
     Schema {
@@ -507,6 +515,11 @@ impl Worker {
                         Err(error) => post(Done::OpenFailed { seq, error }),
                     }
                 }
+                Job::Inline { id } => {
+                    if let Ok(Some(doc)) = client.inline_database(&id) {
+                        post(Done::Inline { doc });
+                    }
+                }
                 Job::Comments { page } => post(Done::Comments {
                     comments: client.comments(&page),
                     page,
@@ -676,6 +689,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         | Job::Refresh { .. }
         | Job::QueryView { .. }
         | Job::Comments { .. }
+        | Job::Inline { .. }
         | Job::Image { .. } => None,
     }
 }

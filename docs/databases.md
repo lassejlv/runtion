@@ -17,6 +17,12 @@ A database opens as a table: one row per page, one column per property.
 
 ![Filters and sorts](images/filters-dark.png)
 
+## Inline databases
+
+A database that sits inside a page draws there as Notion draws it: its title, then its first view's rows as a table, list or gallery (up to 25, then a link to the rest). Values change in place, a row opens on click or in the side peek, and the title opens the whole database, where its views, filters and property menus are. A child database that's a page of its own stays a link.
+
+![An inline database](images/inline-database-light.png)
+
 ## Change the properties
 
 Click a column's name for its menu: type a new name and press Return to rename it, sort or filter by it, change its **Type** (text, number, select, multi-select, status, date, checkbox, URL, email, phone), or **Delete property** after a confirm. The **+** at the end of the header adds a property of the type you pick, named for its type and ready to rename. The table changes at once and reads the database again from Notion after the change lands. The title property can be renamed but keeps its type.

@@ -1287,6 +1287,38 @@ fn property_ids_match_across_views_and_data_sources() {
 }
 
 #[test]
+fn inline_databases_draw_in_their_page() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-reading");
+    assert!(
+        rt.find("inline-books").is_some(),
+        "the books database draws in the page"
+    );
+    assert!(rt.find("row-bk1").is_some());
+    assert!(
+        rt.find("db-col-add").is_none(),
+        "its schema changes in its own page"
+    );
+    tap(
+        &mut rt,
+        "row-bk3/c2/prop-menu-bk3-Shelf-trigger/choose-Shelf",
+    );
+    assert_eq!(
+        rt.state.menu,
+        Some(MenuAt::Cell("bk3".into(), "Shelf".into()))
+    );
+    tap(&mut rt, "opt-Reading");
+    let shelf = |rt: &Runtime<App>| match rt.state.docs.get("books").map(|d| &d.body) {
+        Some(notion::Body::Database { rows, .. }) => rows[2].cells[2].text.clone(),
+        _ => panic!("the books database is here"),
+    };
+    assert_eq!(shelf(&rt), "Reading", "a value changes in place");
+    assert_eq!(rt.state.current.as_deref(), Some("reading"));
+    tap(&mut rt, "inline-open");
+    assert_eq!(rt.state.current.as_deref(), Some("books"));
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1780,6 +1812,20 @@ fn live_writes_schema() {
         assert!(
             tag.options.iter().any(|(o, _)| o == "Fresh"),
             "a row taking a new option adds it to the property"
+        );
+
+        let doc = c.inline_database(&db)?.ok_or("it reads as inline")?;
+        assert!(
+            matches!(&doc.body, notion::Body::Database { rows, inline: true, .. } if rows.len() == 1)
+        );
+        let notion::Body::Page { blocks, .. } = c.open(&page.id, Kind::Page)?.body else {
+            return Err("not a page".into());
+        };
+        assert!(
+            blocks
+                .iter()
+                .any(|b| b.id == db && matches!(b.kind, notion::BlockKind::ChildDatabase(_))),
+            "the page's block for it has the database's ID"
         );
         Ok(())
     })();

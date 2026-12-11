@@ -371,6 +371,8 @@ pub struct App {
     pub db: DbView,
     pub db_filter: TextEdit,
     pub images: HashMap<String, Result<Image, String>>,
+    /// Child databases already asked whether they're inline, so each is asked once.
+    pub asked_inline: HashSet<String>,
     pub notice: Option<(String, f64)>,
     /// The code block whose Copy just ran, showing "Copied" until `copied_until`.
     pub copied: Option<String>,
@@ -460,6 +462,7 @@ impl App {
             db: DbView::default(),
             db_filter: TextEdit::new(""),
             images: HashMap::new(),
+            asked_inline: HashSet::new(),
             notice: None,
             copied: None,
             copied_until: 0.0,
@@ -689,6 +692,7 @@ impl App {
                 None => self.load = Load::Failed("This page isn't in the demo workspace.".into()),
             }
         }
+        self.want_databases(id);
     }
 
     /// Opens a database row in the side peek, beside the database, loading it if it isn't.
@@ -1588,12 +1592,24 @@ impl App {
             .docs
             .get(page)
             .and_then(|d| d.schema.iter().find(|c| c.name == name).cloned());
-        own.or_else(|| match self.current_doc().map(|d| &d.body) {
+        own.or_else(|| match self.database_of(page).map(|d| &d.body) {
             Some(Body::Database { columns, .. }) => {
                 columns.iter().find(|c| c.name == name).cloned()
             }
             _ => None,
         })
+    }
+
+    /// The database here that row `page` belongs to: the open one, else an inline one.
+    fn database_of(&self, page: &str) -> Option<&Doc> {
+        let holds = |d: &Doc| matches!(&d.body, Body::Database { rows, .. } if rows.iter().any(|r| r.id == page));
+        self.current_doc()
+            .filter(|d| holds(d))
+            .or_else(|| self.docs.values().find(|d| holds(d)))
+            .or_else(|| {
+                self.current_doc()
+                    .filter(|d| matches!(d.body, Body::Database { .. }))
+            })
     }
 
     /// The value of property `name` on page `page`, as its row or page holds it.
@@ -1603,7 +1619,8 @@ impl App {
         {
             return Some(c.clone());
         }
-        let Some(Body::Database { columns, rows, .. }) = self.current_doc().map(|d| &d.body) else {
+        let Some(Body::Database { columns, rows, .. }) = self.database_of(page).map(|d| &d.body)
+        else {
             return None;
         };
         let ci = columns.iter().position(|c| c.name == name)?;
@@ -2176,6 +2193,26 @@ impl App {
         }
     }
 
+    /// The child databases on page `id`, each asked once whether it's inline and, if so, read
+    /// to draw in the page.
+    pub fn want_databases(&mut self, id: &str) {
+        let Some(Body::Page { blocks, .. }) = self.docs.get(id).map(|d| &d.body) else {
+            return;
+        };
+        let mut found = Vec::new();
+        collect_databases(blocks, &mut found);
+        for db in found {
+            if self.docs.contains_key(&db) || !self.asked_inline.insert(db.clone()) {
+                continue;
+            }
+            if self.worker.is_some() {
+                self.send(Job::Inline { id: db });
+            } else if let Some(d) = demo::doc(&db) {
+                self.docs.insert(db, d);
+            }
+        }
+    }
+
     fn replace_temp(&mut self, temp: &str, real: &str) {
         let swap = |s: &mut String| {
             if s == temp {
@@ -2221,6 +2258,12 @@ impl App {
                     let id = doc.id.clone();
                     self.docs.insert(id.clone(), doc);
                     self.want_images(&id);
+                    self.want_databases(&id);
+                }
+            }
+            Done::Inline { doc } => {
+                if self.current.as_deref() != Some(doc.id.as_str()) {
+                    self.docs.insert(doc.id.clone(), doc);
                 }
             }
             Done::Synced { items, name, me } => {
@@ -2290,6 +2333,7 @@ impl App {
                 let database = matches!(doc.body, Body::Database { .. });
                 self.docs.insert(id.clone(), doc);
                 self.want_images(&id);
+                self.want_databases(&id);
                 if open && database && self.db.view.is_some() {
                     self.query_view();
                 }
@@ -2483,6 +2527,15 @@ impl App {
         if let Some(id) = first {
             self.navigate(&id, false);
         }
+    }
+}
+
+fn collect_databases(blocks: &[Block], out: &mut Vec<String>) {
+    for b in blocks {
+        if matches!(b.kind, BlockKind::ChildDatabase(_)) {
+            out.push(b.id.clone());
+        }
+        collect_databases(&b.children, out);
     }
 }
 

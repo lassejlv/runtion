@@ -674,6 +674,7 @@ fn draft(s: &App, look: &Look, empty_page: bool) -> El {
         .label("New line")
         .on_edit(|s: &mut App| &mut s.draft)
         .on_input_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| s.draft_key(ev))
+        .on_input_paste(|s: &mut App, c: &rune::ClipboardContent, _: &mut Tx| s.paste_into_draft(c))
         .on_submit(|s: &mut App, tx: &mut Tx| s.append_draft(tx))
         .on_escape(|s: &mut App, _: &mut Tx| s.cancel_draft())
 }
@@ -941,6 +942,7 @@ fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look
             s.field_focus(&fid, focused);
         })
         .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| s.field_key(ev, tx))
+        .on_input_paste(|s: &mut App, c: &rune::ClipboardContent, _: &mut Tx| s.paste_into_block(c))
         .on_submit(|s: &mut App, tx: &mut Tx| s.split_block(tx))
         .on_link(|s: &mut App, url: &str, tx: &mut Tx| s.follow_link(url, tx));
     if editing.is_some() {

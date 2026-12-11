@@ -86,6 +86,13 @@ pub fn from_edit(edit: &TextEdit) -> Text {
 
 /// The bytes `range` of what an editor holds, as Notion runs, without trailing whitespace.
 pub fn from_range(edit: &TextEdit, range: std::ops::Range<usize>) -> Text {
+    let mut out = slice(edit, range);
+    trim_end(&mut out);
+    out
+}
+
+/// The bytes `range` of what an editor holds, as Notion runs, spaces and all.
+pub fn slice(edit: &TextEdit, range: std::ops::Range<usize>) -> Text {
     let text = edit.text.as_str();
     let marks = edit.marks();
     let in_pill = |i: usize| {
@@ -126,7 +133,6 @@ pub fn from_range(edit: &TextEdit, range: std::ops::Range<usize>) -> Text {
         }
         out.push(run);
     }
-    trim_end(&mut out);
     out
 }
 

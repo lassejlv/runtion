@@ -28,6 +28,12 @@ Formatting stays as you type: bold, italic, underline, strikethrough, inline cod
 
 Two things stay read-only, because saving them would lose something: text with a background highlight, and mentions Notion's API can't write back, such as link previews. Open those in Notion from the **⋯** menu.
 
+## Paste
+
+Paste one line and it goes in at the caret, keeping the formatting it was copied with. Paste several lines and each becomes a block, read as Markdown: `#` headings, `-` and `1.` lists, `[]` to-dos, `>` quotes, `---` dividers, fenced code blocks with their language, and **bold**, *italic*, `code`, ~~strikethrough~~ and [links](https://example.com) inside a line. The first line joins the text before the caret, and the text after the caret follows the last line. In an empty line, the pasted blocks replace it.
+
+Paste an image and it's uploaded to Notion into an image block below, showing straight away.
+
 ## Undo
 
 **Ctrl/⌘ Z** takes back the last change on the page, and **Ctrl/⌘ Shift Z** (or Ctrl Y on Windows and Linux) puts it back. Undo works in reverse order. In a block you're typing in, it undoes the typing first. Notion brings a block out of its trash at the end of the page rather than where it was, so undoing a delete or a move writes the block again in its old place. The block it writes is a new one: comments on the old block stay with the old one. History starts over when you open another page.

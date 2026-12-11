@@ -665,6 +665,71 @@ fn undo_unticks_a_todo() {
 }
 
 #[test]
+fn pasting_markdown_into_an_empty_line_makes_blocks() {
+    let mut rt = runtime();
+    let line = empty_line(&mut rt);
+    rt.paste("# Plan\n- **Ship** it\n\n[] Book the venue");
+    settle(&mut rt);
+    assert!(!home_order(&rt).contains(&line), "the empty line gives way");
+    let order = home_top(&rt);
+    let i = order.iter().position(|id| id == "h-b1").expect("h-b1");
+    let made: Vec<&notion::Block> = order[i + 1..i + 4]
+        .iter()
+        .map(|id| home_block(&rt, id))
+        .collect();
+    assert!(matches!(made[0].kind, BlockKind::Heading { level: 1, .. }));
+    assert!(
+        matches!(&made[1].kind, BlockKind::Bulleted(t) if t.0[0].bold && t.to_plain() == "Ship it")
+    );
+    assert!(
+        matches!(&made[2].kind, BlockKind::Todo { text, .. } if text.to_plain() == "Book the venue")
+    );
+    assert_eq!(
+        editing(&rt),
+        Some(made[2].id.as_str()),
+        "the caret ends after the paste"
+    );
+}
+
+#[test]
+fn pasting_lines_mid_text_splits_around_them() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::Home, false);
+    for _ in 0.."Reply to ".len() {
+        press(&mut rt, Key::Right, false);
+    }
+    rt.paste("you and\nthen ");
+    settle(&mut rt);
+    assert_eq!(home_text(&rt, "h-t3").to_plain(), "Reply to you and");
+    let order = home_top(&rt);
+    let i = order.iter().position(|id| id == "h-t3").expect("h-t3");
+    assert_eq!(
+        home_text(&rt, &order[i + 1]).to_plain(),
+        "thenthe thread about the Linux build"
+    );
+}
+
+#[test]
+fn pasting_lines_on_the_new_line_adds_each() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-recipes");
+    tap(&mut rt, "draft");
+    rt.paste("Salt the water\nCook the pasta");
+    settle(&mut rt);
+    let doc = rt.state.docs.get("recipes").expect("recipes is open");
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("recipes is a page")
+    };
+    let texts: Vec<String> = blocks
+        .iter()
+        .filter_map(|b| b.kind.text().map(notion::Text::to_plain))
+        .collect();
+    assert!(texts.ends_with(&["Salt the water".to_owned(), "Cook the pasta".to_owned()]));
+    assert!(rt.state.draft.text.is_empty());
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1125,6 +1190,27 @@ fn live_writes_round_trip() {
             &NewBlock::paragraph("First"),
             &notion::Place::Start,
         )?;
+        const PIXEL: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99,
+            0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let up = c.upload("pixel.png", "image/png", PIXEL)?;
+        let pic = c.append_at(
+            &page.id,
+            &NewBlock {
+                upload: Some(up),
+                ..NewBlock::of_kind("image", notion::Text::default())
+            },
+            &notion::Place::End,
+        )?;
+        assert!(
+            matches!(&pic.kind, BlockKind::Image { url, .. } if !url.is_empty()),
+            "an uploaded image shows from Notion's copy: {:?}",
+            pic.kind
+        );
         let styled = c.append(&page.id, &NewBlock::paragraph("Styled"), None)?;
         let run = |text: &str| notion::Run {
             text: text.into(),

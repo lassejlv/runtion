@@ -163,7 +163,7 @@ impl App {
         }
     }
 
-    fn block(&self, id: &str) -> Option<&Block> {
+    pub fn block(&self, id: &str) -> Option<&Block> {
         notion::find_block(self.current_blocks()?, id)
     }
 
@@ -453,13 +453,13 @@ impl App {
 
     /// Puts `new` right after block `id`, beside it in the same parent, here and in Notion,
     /// and returns the id it has until Notion answers.
-    fn insert_after(&mut self, id: &str, new: NewBlock) -> Option<String> {
+    pub fn insert_after(&mut self, id: &str, new: NewBlock) -> Option<String> {
         self.insert_beside(id, false, new)
     }
 
     /// Puts `new` just before (or after) block `id`, in the same parent, here and in Notion,
     /// and returns the id it has until Notion answers.
-    fn insert_beside(&mut self, id: &str, before: bool, new: NewBlock) -> Option<String> {
+    pub fn insert_beside(&mut self, id: &str, before: bool, new: NewBlock) -> Option<String> {
         let page = self.current.clone()?;
         let temp = self.next_temp();
         let blocks = self.current_blocks_mut()?;

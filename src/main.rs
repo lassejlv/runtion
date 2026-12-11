@@ -18,6 +18,7 @@ mod editing;
 mod editor;
 mod icons;
 mod notion;
+mod paste;
 mod secret;
 mod undo;
 mod updater;
@@ -1642,6 +1643,12 @@ impl App {
                         *checked = now;
                     }
                     placed.children = std::mem::take(&mut b.children);
+                    if let (BlockKind::Image { url: shown, .. }, BlockKind::Image { url, .. }) =
+                        (&b.kind, &mut placed.kind)
+                        && shown.starts_with("local:")
+                    {
+                        url.clone_from(shown);
+                    }
                     *b = placed;
                 }
                 if self.draft_after.as_deref() == Some(temp.as_str()) {

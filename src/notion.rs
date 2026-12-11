@@ -1405,6 +1405,48 @@ impl Client {
             .ok_or_else(|| "Notion didn't return the new block.".to_owned())
     }
 
+    /// Sends a file to Notion and returns its upload id, for a block to show it.
+    pub fn upload(&self, name: &str, mime: &str, bytes: &[u8]) -> Result<String, String> {
+        let made = self.send(
+            "POST",
+            "file_uploads",
+            Some(json!({ "mode": "single_part", "filename": name, "content_type": mime })),
+        )?;
+        let id = made["id"]
+            .as_str()
+            .ok_or("Notion didn't start the upload.")?
+            .to_owned();
+        let boundary = format!(
+            "runtion-{:016x}",
+            bytes.len() as u64 ^ 0x5eed_cafe_f00d_d00d
+        );
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let mut res = self
+            .agent
+            .post(&format!("{API}/file_uploads/{id}/send"))
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .header("Notion-Version", VERSION)
+            .header(
+                "Content-Type",
+                &format!("multipart/form-data; boundary={boundary}"),
+            )
+            .send(&body[..])
+            .map_err(|e| e.to_string())?;
+        let v: Value = res.body_mut().read_json().map_err(|e| e.to_string())?;
+        match v["status"].as_str() {
+            Some("uploaded") => Ok(id),
+            _ => Err(v["message"]
+                .as_str()
+                .unwrap_or("Notion didn't take the file.")
+                .to_owned()),
+        }
+    }
+
     /// Brings a deleted block back, where it was and with its children.
     pub fn restore_block(&self, block: &str) -> Result<(), String> {
         self.send(
@@ -1652,6 +1694,8 @@ pub struct NewBlock {
     pub icon: Option<String>,
     /// A code block's language.
     pub language: Option<String>,
+    /// An image block's file, as uploaded to Notion.
+    pub upload: Option<String>,
 }
 
 impl NewBlock {
@@ -1666,6 +1710,7 @@ impl NewBlock {
             checked: false,
             icon: None,
             language: None,
+            upload: None,
         }
     }
 
@@ -1763,6 +1808,10 @@ impl NewBlock {
             },
             "divider" => BlockKind::Divider,
             "table_of_contents" => BlockKind::TableOfContents,
+            "image" => BlockKind::Image {
+                url: String::new(),
+                caption: String::new(),
+            },
             _ => BlockKind::Paragraph(t),
         };
         Block::new(id, kind)
@@ -1771,6 +1820,10 @@ impl NewBlock {
     fn to_json(&self) -> Value {
         let mut body = match self.kind {
             "divider" | "table_of_contents" => json!({}),
+            "image" => json!({
+                "type": "file_upload",
+                "file_upload": { "id": self.upload },
+            }),
             "code" => json!({
                 "rich_text": self.text.to_api(),
                 "language": self.language.as_deref().unwrap_or("plain text"),

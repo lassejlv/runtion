@@ -48,6 +48,14 @@ pub enum Job {
     Delete {
         block: String,
     },
+    /// Uploads a pasted image and puts it in an image block inside `parent` at `at`.
+    UploadImage {
+        page: String,
+        parent: String,
+        at: Place,
+        temp: String,
+        png: Vec<u8>,
+    },
     /// Brings a block back from the trash, in its place, with what's inside it.
     RestoreBlock {
         id: String,
@@ -178,6 +186,7 @@ impl Job {
                 | Job::Replace { .. }
                 | Job::Delete { .. }
                 | Job::RestoreBlock { .. }
+                | Job::UploadImage { .. }
                 | Job::CreatePage { .. }
                 | Job::Rename { .. }
                 | Job::Trash { .. }
@@ -238,6 +247,19 @@ impl Job {
             },
             Job::Delete { block } => Job::Delete { block: r(block) },
             Job::RestoreBlock { id } => Job::RestoreBlock { id: r(id) },
+            Job::UploadImage {
+                page,
+                parent,
+                at,
+                temp,
+                png,
+            } => Job::UploadImage {
+                page: r(page),
+                parent: r(parent),
+                at: place(at),
+                temp,
+                png,
+            },
             Job::CreatePage {
                 parent,
                 title_prop,
@@ -425,7 +447,11 @@ impl Worker {
 /// One write, and what the app should hear about it (nothing when it simply worked).
 /// Notion answers "not found" for a comment the integration didn't write.
 fn not_ours(e: String) -> String {
-    if e.contains("404") || e.contains("object_not_found") || e.contains("Could not find") {
+    if e.contains("404")
+        || e.contains("object_not_found")
+        || e.contains("Could not find")
+        || e.contains("isn't shared")
+    {
         "Notion only lets Runtion change comments written through it.".to_owned()
     } else {
         e
@@ -465,6 +491,27 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         },
         Job::Delete { block } => client.delete_block(&block).err().and_then(failed),
         Job::RestoreBlock { id } => client.restore_block(&id).err().and_then(failed),
+        Job::UploadImage {
+            page,
+            parent,
+            at,
+            temp,
+            png,
+        } => {
+            let made = client
+                .upload("Pasted image.png", "image/png", &png)
+                .and_then(|up| {
+                    let new = NewBlock {
+                        upload: Some(up),
+                        ..NewBlock::of_kind("image", Text::default())
+                    };
+                    client.append_at(&parent, &new, &at)
+                });
+            match made {
+                Ok(block) => Some(Done::Placed { page, temp, block }),
+                Err(e) => failed(e),
+            }
+        }
         Job::CreatePage {
             parent,
             title_prop,

@@ -582,7 +582,14 @@ fn a_bad_date_is_refused_with_a_reason() {
 
 #[test]
 fn table_checkboxes_tick_without_opening_the_row() {
-    let mut rt = runtime();
+    let mut rt = app(AppSpec {
+        init: App::demo,
+        setup: None,
+        ..spec()
+    })
+    .headless_runtime((1700.0, 900.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    settle(&mut rt);
     tap(&mut rt, "nav-roadmap");
     tap(&mut rt, "row-r2/c4/tick");
     assert_eq!(rt.state.current.as_deref(), Some("roadmap"));

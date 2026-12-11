@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const API: &str = "https://api.notion.com/v1";
-const VERSION: &str = "2022-06-28";
+const VERSION: &str = "2026-12-01";
 /// Blocks nested deeper than this load when their toggle opens, not with the page.
 const MAX_DEPTH: u8 = 4;
 /// Database rows fetched for one view.
@@ -50,6 +50,11 @@ impl Parent {
         match v.get("type").and_then(Value::as_str) {
             Some("page_id") => Parent::Page(id("page_id")),
             Some("database_id") => Parent::Database(id("database_id")),
+            // A database row: its data source sits inside the database, which is what the app
+            // opens and lists.
+            Some("data_source_id") if v["database_id"].is_string() => {
+                Parent::Database(id("database_id"))
+            }
             Some("block_id") => Parent::Block(id("block_id")),
             _ => Parent::Workspace,
         }
@@ -415,6 +420,9 @@ fn title_case(s: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Column {
+    /// The property's ID, which `filter_properties` takes.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub kind: String,
     /// A select, status or multi-select column's choices, in Notion's order.
@@ -439,6 +447,7 @@ impl Column {
             })
             .unwrap_or_default();
         Column {
+            id: v["id"].as_str().unwrap_or_default().to_owned(),
             name: name.to_owned(),
             kind,
             options,
@@ -947,28 +956,39 @@ impl Client {
             }
             let v = self.send("POST", "search", Some(body))?;
             for r in v["results"].as_array().into_iter().flatten() {
-                let kind = if r["object"] == "database" {
-                    Kind::Database
-                } else {
-                    Kind::Page
-                };
                 if r["archived"].as_bool().unwrap_or(false)
                     || r["in_trash"].as_bool().unwrap_or(false)
                 {
                     continue;
                 }
-                let title = match kind {
-                    Kind::Database => Text::parse(&r["title"]).to_plain(),
-                    Kind::Page => title_of(&r["properties"]),
+                // Search lists a database through its data sources; the app shows the database
+                // once, under the database's own parent.
+                let item = if r["object"] == "data_source" {
+                    let Some(db) = r["parent"]["database_id"].as_str() else {
+                        continue;
+                    };
+                    if items.iter().any(|i: &Item| i.id == db) {
+                        continue;
+                    }
+                    Item {
+                        id: db.to_owned(),
+                        kind: Kind::Database,
+                        title: Text::parse(&r["title"]).to_plain(),
+                        icon: Icon::parse(&r["icon"]),
+                        parent: Parent::parse(&r["database_parent"]),
+                        url: format!("https://www.notion.so/{}", db.replace('-', "")),
+                    }
+                } else {
+                    Item {
+                        id: r["id"].as_str().unwrap_or_default().to_owned(),
+                        kind: Kind::Page,
+                        title: title_of(&r["properties"]),
+                        icon: Icon::parse(&r["icon"]),
+                        parent: Parent::parse(&r["parent"]),
+                        url: r["url"].as_str().unwrap_or_default().to_owned(),
+                    }
                 };
-                items.push(Item {
-                    id: r["id"].as_str().unwrap_or_default().to_owned(),
-                    kind,
-                    title,
-                    icon: Icon::parse(&r["icon"]),
-                    parent: Parent::parse(&r["parent"]),
-                    url: r["url"].as_str().unwrap_or_default().to_owned(),
-                });
+                items.push(item);
             }
             match (v["has_more"].as_bool(), v["next_cursor"].as_str()) {
                 (Some(true), Some(c)) => cursor = Some(c.to_owned()),
@@ -1048,16 +1068,8 @@ impl Client {
             .as_object()
             .and_then(|m| m.iter().find(|(_, v)| v["type"] == "title"))
             .map_or_else(title_prop, |(k, _)| k.clone());
-        let schema = match p["parent"]["database_id"].as_str() {
-            Some(db) => self
-                .send("GET", &format!("databases/{db}"), None)
-                .ok()
-                .and_then(|d| {
-                    d["properties"]
-                        .as_object()
-                        .map(|m| m.iter().map(|(n, v)| Column::parse(n, v)).collect())
-                })
-                .unwrap_or_default(),
+        let schema = match p["parent"]["data_source_id"].as_str() {
+            Some(ds) => self.columns(ds).unwrap_or_default(),
             None => Vec::new(),
         };
         Ok(Doc {
@@ -1075,21 +1087,48 @@ impl Client {
         })
     }
 
-    fn database(&self, id: &str) -> Result<Doc, String> {
-        let d = self.send("GET", &format!("databases/{id}"), None)?;
-        let mut columns: Vec<Column> = d["properties"]
+    /// A database's first data source: where its rows and columns live.
+    fn data_source(&self, database: &str) -> Result<(Value, String), String> {
+        let d = self.send("GET", &format!("databases/{database}"), None)?;
+        let ds = d["data_sources"][0]["id"]
+            .as_str()
+            .ok_or("This database has no data source the integration can read.")?
+            .to_owned();
+        Ok((d, ds))
+    }
+
+    /// A data source's columns, the title first and the rest by name.
+    fn columns(&self, data_source: &str) -> Result<Vec<Column>, String> {
+        let s = self.send("GET", &format!("data_sources/{data_source}"), None)?;
+        let mut columns: Vec<Column> = s["properties"]
             .as_object()
             .map(|m| m.iter().map(|(name, v)| Column::parse(name, v)).collect())
             .unwrap_or_default();
         columns.sort_by_key(|c| (c.kind != "title", c.name.to_lowercase()));
+        Ok(columns)
+    }
+
+    fn database(&self, id: &str) -> Result<Doc, String> {
+        let (d, ds) = self.data_source(id)?;
+        let columns = self.columns(&ds)?;
+        // Lists return only the title unless asked for more; ask for every column shown.
+        let props: String = columns
+            .iter()
+            .map(|c| format!("filter_properties[]={}", encode(&c.name)))
+            .collect::<Vec<_>>()
+            .join("&");
         let mut rows = Vec::new();
         let mut cursor: Option<String> = None;
         while rows.len() < MAX_ROWS {
-            let mut body = json!({ "page_size": 100 });
+            let mut body = json!({ "page_size": 100, "result_type": "page" });
             if let Some(c) = &cursor {
                 body["start_cursor"] = json!(c);
             }
-            let v = self.send("POST", &format!("databases/{id}/query"), Some(body))?;
+            let v = self.send(
+                "POST",
+                &format!("data_sources/{ds}/query?{props}"),
+                Some(body),
+            )?;
             for r in v["results"].as_array().into_iter().flatten() {
                 let props = &r["properties"];
                 rows.push(Row {
@@ -1138,7 +1177,7 @@ impl Client {
     pub fn append(&self, page: &str, new: &NewBlock, after: Option<&str>) -> Result<Block, String> {
         let mut body = json!({ "children": [new.to_json()] });
         if let Some(a) = after {
-            body["after"] = json!(a);
+            body["position"] = json!({ "type": "after_block", "after_block": { "id": a } });
         }
         let v = self.send("PATCH", &format!("blocks/{page}/children"), Some(body))?;
         let results = v["results"].as_array().cloned().unwrap_or_default();
@@ -1167,7 +1206,7 @@ impl Client {
         title: &str,
     ) -> Result<Item, String> {
         let parent_json = match parent {
-            Parent::Database(id) => json!({ "database_id": id }),
+            Parent::Database(id) => json!({ "data_source_id": self.data_source(id)?.1 }),
             Parent::Page(id) | Parent::Block(id) => json!({ "page_id": id }),
             Parent::Workspace => return Err("Pick a page to put the new page in.".to_owned()),
         };
@@ -1210,7 +1249,7 @@ impl Client {
             Kind::Page => format!("pages/{page}"),
             Kind::Database => format!("databases/{page}"),
         };
-        self.send("PATCH", &path, Some(json!({ "archived": true })))
+        self.send("PATCH", &path, Some(json!({ "in_trash": true })))
             .map(drop)
     }
 
@@ -1276,7 +1315,7 @@ impl Client {
                     "pages"
                 }
             ),
-            Some(json!({ "archived": false })),
+            Some(json!({ "in_trash": false })),
         )
         .map(drop)
     }
@@ -1448,6 +1487,18 @@ impl NewBlock {
         }
         json!({ "object": "block", "type": self.kind, self.kind: body })
     }
+}
+
+/// A query-string value with everything but unreserved characters percent-encoded.
+fn encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// Plain text as Notion rich text, split into the 2,000-character pieces the API accepts.

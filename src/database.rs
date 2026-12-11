@@ -115,14 +115,21 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .key("db-new"),
         );
 
-    let width = |i: usize| if i == 0 { (2.4, 220.0) } else { (1.0, 120.0) };
+    // Fixed column widths, as Notion's table: the title wide, checkboxes narrow, and the table
+    // scrolls sideways when it's wider than the page.
+    let width = |i: usize| match (i, columns[i].kind.as_str()) {
+        (0, _) => 300.0,
+        (_, "checkbox") => 110.0,
+        _ => 190.0,
+    };
+    let total: f32 = (0..columns.len()).map(width).sum();
     let mut head = row()
         .key("db-head")
-        .w_full()
+        .w(total)
         .h(36.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], look.line());
     for (i, c) in columns.iter().enumerate() {
-        let (flex, min) = width(i);
+        let w = width(i);
         let sorted = s.db.sort.filter(|(col, _)| *col == i).map(|(_, asc)| asc);
         let mut label = row().gap(6.0).center_y().min_w(0.0).child(
             text(c.name.clone())
@@ -146,8 +153,8 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         head = head.child(
             row()
                 .key(format!("db-col-{i}"))
-                .grow(flex)
-                .min_w(min)
+                .w(w)
+                .shrink_by(0.0)
                 .h_full()
                 .px(12.0)
                 .center_y()
@@ -159,12 +166,12 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .on_press(move |s: &mut App| s.sort_by(i)),
         );
     }
-    let mut table = col().key("db-rows").w_full().child(head);
+    let mut table = col().key("db-rows").w(total).child(head);
     for r in &shown {
         let id = r.id.clone();
         let mut line = row()
             .key(format!("row-{}", r.id))
-            .w_full()
+            .w(total)
             .h(40.0)
             .center_y()
             .border_sides([0.0, 0.0, 1.0, 0.0], look.line())
@@ -178,14 +185,13 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             })
             .on_press(move |s: &mut App| s.open_row(&id));
         for (i, _) in columns.iter().enumerate() {
-            let (flex, min) = width(i);
             let content = if i == 0 {
                 let title = if r.title.trim().is_empty() {
                     "Untitled".to_owned()
                 } else {
                     r.title.clone()
                 };
-                let mut name = row().gap(8.0).center_y().min_w(0.0);
+                let mut name = row().w_full().gap(8.0).center_y().min_w(0.0);
                 if let PageIcon::Emoji(e) = &r.icon {
                     name = name.child(text(e.clone()).font(look.style(14.0, 20.0, 400.0)));
                 }
@@ -197,7 +203,8 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                         } else {
                             look.text()
                         })
-                        .truncate(),
+                        .truncate()
+                        .shrink(),
                 )
             } else if columns[i].kind == "checkbox" {
                 let (rid, on) = (
@@ -232,8 +239,9 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             line = line.child(
                 row()
                     .key(format!("c{i}"))
-                    .grow(flex)
-                    .min_w(min)
+                    .w(width(i))
+                    .shrink_by(0.0)
+                    .clip_rounded(0.0)
                     .px(12.0)
                     .center_y()
                     .child(content),
@@ -276,7 +284,11 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .child(bar)
                 .child(match group_column(columns).filter(|_| s.db.board) {
                     Some(g) => board(&shown, columns, g, look),
-                    None => table,
+                    None => col()
+                        .key("db-table-scroll")
+                        .w_full()
+                        .child(table)
+                        .scroll_x(),
                 }),
         )
         .scroll(rune::ScrollSpec {

@@ -195,6 +195,7 @@ const STATUSES: [(&str, Tint); 3] = [
 
 fn roadmap_columns() -> Vec<Column> {
     let col = |name: &str, kind: &str| Column {
+        id: String::new(),
         name: name.into(),
         kind: kind.into(),
         options: Vec::new(),

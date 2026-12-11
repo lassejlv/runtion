@@ -119,6 +119,7 @@ Hover a page in the sidebar for its **⋯** (or right-click it): new page inside
 - **Font, small text, full width, lock**: the page's **⋯** menu sets the font (default, serif or mono), small text, full width, and **Lock page**, which stops edits to the page here. Notion's API doesn't carry these, so they're kept on this computer and don't show in Notion.
 - **Move to trash**: **⋯** → **Move to trash**, or right-click it in the sidebar. Runtion asks first. Pages inside it go too. For a few seconds afterwards **Undo** at the bottom of the window brings them back, and Notion keeps them in its trash for 30 days.
 - **Copy link** and **Open in Notion** are in the same menus.
+- **Copy as Markdown**: **⋯** → **Copy as Markdown** puts the page on the clipboard as Markdown: headings, lists and to-dos, quotes and callouts, code fences, tables, images, equations, and bold, italic, code, strikethrough and links. A database copies as a table of its rows.
 
 ## Comments
 

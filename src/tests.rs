@@ -1623,6 +1623,49 @@ fn block_comments_open_from_the_margin_and_the_menu() {
 }
 
 #[test]
+fn a_page_copies_as_markdown() {
+    let home = demo::doc("home").expect("home");
+    let md = export::page(&home);
+    assert!(md.starts_with("# 🏡 Home\n\n"), "{md}");
+    for want in [
+        "## This week",
+        "ship the **first build**, write the _release notes_, and ~~rewrite the renderer~~ leave",
+        "- [x] Ship the first build\n- [ ] Write the release notes\n",
+        "- Tick to-dos and edit text in place; changes go straight to Notion\n  - Keeps **bold**",
+        "```shell\nexport NOTION_TOKEN=ntn_…\ncargo run --release\n```",
+        "[link](https://www.notion.so)",
+        "> 👋 This is Runtion",
+    ] {
+        assert!(md.contains(want), "missing {want:?} in:\n{md}");
+    }
+    let reading = export::page(&demo::doc("reading").expect("reading"));
+    assert!(
+        reading
+            .contains("| Long read | By | Minutes |\n| --- | --- | --- |\n| Out of the Tar Pit |"),
+        "{reading}"
+    );
+    let roadmap = export::page(&demo::doc("roadmap").expect("roadmap"));
+    assert!(
+        roadmap.contains("| Native Notion client | Done | Lasse | Dec 10, 2026 | ✓ |"),
+        "{roadmap}"
+    );
+}
+
+#[test]
+fn the_page_menu_copies_markdown() {
+    let mut rt = runtime();
+    tap(&mut rt, "more");
+    tap(&mut rt, "page-markdown");
+    assert_eq!(rt.state.menu, None);
+    assert!(
+        rt.state
+            .notice
+            .as_ref()
+            .is_some_and(|(m, _)| m == "Copied as Markdown")
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");

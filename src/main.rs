@@ -17,6 +17,7 @@ mod database;
 mod demo;
 mod editing;
 mod editor;
+mod export;
 mod filters;
 mod icons;
 mod mentions;
@@ -2244,6 +2245,17 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The open page, as Markdown, on the clipboard.
+    pub fn copy_markdown(&mut self, tx: &mut Tx) {
+        self.menu = None;
+        self.commit_edit();
+        let Some(md) = self.current_doc().map(export::page) else {
+            return;
+        };
+        tx.copy(&md);
+        self.say("Copied as Markdown", tx.clock());
     }
 
     pub fn copy_link(&mut self, id: &str, tx: &mut Tx) {

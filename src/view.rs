@@ -974,6 +974,12 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_link(&a, tx)),
         )
         .item(
+            MenuItem::new("Copy as Markdown")
+                .key("page-markdown")
+                .icon(&icons::COPY)
+                .on_select_tx(|s: &mut App, tx: &mut Tx| s.copy_markdown(tx)),
+        )
+        .item(
             MenuItem::new("Open in Notion")
                 .key("page-open")
                 .icon(&icons::EXTERNAL_LINK)

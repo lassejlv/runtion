@@ -24,7 +24,7 @@ Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visua
 Debian and Ubuntu:
 
 ```sh
-sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev \
+sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev \
   libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev mesa-vulkan-drivers libfontconfig-dev libdbus-1-dev
 ```
 

@@ -45,7 +45,7 @@ NOTION_TOKEN=ntn_… cargo run --release
 
 Without a token it opens a small demo workspace.
 
-Rust 1.99.1 or newer (pinned in `rust-toolchain.toml`). On Linux you need the usual window libraries: `libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libfontconfig-dev libdbus-1-dev`.
+Rust 1.99.1 or newer (pinned in `rust-toolchain.toml`). On Linux you need the usual window libraries: `libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libvulkan-dev libfontconfig-dev libdbus-1-dev`.
 
 ## Guides
 

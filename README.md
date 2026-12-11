@@ -64,7 +64,7 @@ On macOS, open the DMG (or unzip) and drag Runtion to Applications: the app is s
 
 Without a token it opens a small demo workspace.
 
-Rust 1.99.1 or newer (pinned in `rust-toolchain.toml`). On Linux you need the usual window libraries: `libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libvulkan-dev libfontconfig-dev libdbus-1-dev`.
+Rust 1.100.0 or newer (pinned in `rust-toolchain.toml`). On Linux you need the usual window libraries: `libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libvulkan-dev libfontconfig-dev libdbus-1-dev`.
 
 ## Guides
 
@@ -89,7 +89,7 @@ cargo run -- --snap out/page.png --scene page --theme dark --scale 2
 cargo run -- --script scripts/search-open.json --snap out/after.png --at mark:end
 ```
 
-Rune is pre-release: every Rune crate and the `[patch.crates-io]` table pin `dev` at `3354f4e` (2026-12-11). Icons are [Lunicons](https://lunicons.app); `lunicons add <name> --format svg --dir assets/icons --size 16 --stroke 1.5`, then `python3 scripts/icons.py`.
+Rune is pre-release: every Rune crate and the `[patch.crates-io]` table pin `dev` at `7415d79` (2026-12-11), the commit Notra UI is built against. Icons are [Lunicons](https://lunicons.app); `lunicons add <name> --format svg --dir assets/icons --size 16 --stroke 1.5`, then `python3 scripts/icons.py`.
 
 | File | What's in it |
 | --- | --- |

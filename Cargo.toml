@@ -8,9 +8,9 @@ description = "A native Notion client, drawn by Rune."
 [workspace]
 
 [dependencies]
-# Rune is pre-release: one dev rev (3354f4eaa099ed11f342d21ee9512c411c1fbb2a, 2026-12-11) for every Rune crate and every patch below.
-rune = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f342d21ee9512c411c1fbb2a" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f342d21ee9512c411c1fbb2a", features = ["mermaid", "math"] }
+# Rune is pre-release: one dev rev (7415d79504eea87add368bc7c82bbaacaf7ea543, 2026-12-11) for every Rune crate and every patch below.
+rune = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543", features = ["mermaid", "math"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -35,11 +35,11 @@ hot = ["rune/hot"]
 tooling = ["rune/tooling"]
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f342d21ee9512c411c1fbb2a" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f342d21ee9512c411c1fbb2a" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f342d21ee9512c411c1fbb2a" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f342d21ee9512c411c1fbb2a" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f342d21ee9512c411c1fbb2a" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
 
 [profile.dev]
 debug = "line-tables-only"

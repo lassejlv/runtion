@@ -1,6 +1,6 @@
 # Building from source
 
-Runtion is one Rust crate. It needs Rust 1.99.1 or newer; `rust-toolchain.toml` pins it, so [rustup](https://rustup.rs) installs the right one on first build.
+Runtion is one Rust crate. It needs Rust 1.100.0 or newer; `rust-toolchain.toml` pins it, so [rustup](https://rustup.rs) installs the right one on first build.
 
 ```sh
 git clone https://github.com/lassejlv/runtion

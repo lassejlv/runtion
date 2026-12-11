@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use rune::Waker;
 
 use crate::cache;
-use crate::notion::{Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent, PropValue};
+use crate::notion::{Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent, PropValue, Text};
 
 pub enum Job {
     Sync,
@@ -23,7 +23,7 @@ pub enum Job {
     Edit {
         block: String,
         kind: &'static str,
-        text: String,
+        text: Text,
     },
     Append {
         page: String,

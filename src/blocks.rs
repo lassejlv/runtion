@@ -2,16 +2,21 @@
 
 use rune::text::{Link, Span};
 use rune::tok::TextStyle;
-use rune::{Color, Cursor, El, SurfaceFit, Tx, col, el, icon, rich, row, spacer, text, text_input};
+use rune::{
+    Color, Cursor, El, PillStyle, RichStyle, SurfaceFit, Tx, col, el, icon, rich, row, spacer,
+    text, text_input,
+};
 use rune_kit::{
     Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem, Placement, Popover,
     Spinner, context_menu,
 };
 
-use crate::icons;
-use crate::notion::{Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text};
+use crate::notion::{
+    Atom, Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text,
+};
 use crate::view::{Look, block_menu_items, page_icon, reading_column_with};
 use crate::{App, MenuAt};
+use crate::{editor, icons};
 
 const HANDLE_W: f32 = 28.0;
 
@@ -552,6 +557,7 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
     let mut content = String::new();
     let mut spans = Vec::new();
     let mut links = Vec::new();
+    let mut strikes = Vec::new();
     for r in &t.0 {
         let start = content.len();
         content.push_str(&r.text);
@@ -579,15 +585,23 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
         if let Some(t) = r.color {
             sp = sp.color(look.tint(t));
             styled = true;
-        } else if r.strike {
-            sp = sp.color(look.faint());
-            styled = true;
+        }
+        if r.strike {
+            strikes.push((start, end, None));
         }
         if let Some(t) = r.background {
             sp = sp.bg(look.tint(t).alpha(0.18), 2.0);
             styled = true;
         }
-        if r.underline || r.href.is_some() {
+        if let Some(atom) = &r.atom {
+            let page =
+                matches!(atom, Atom::Mention(m) if m["type"] == "page" || m["type"] == "database");
+            if r.color.is_none() && !page {
+                sp = sp.color(look.muted());
+            }
+            sp = sp.bg(look.wash(), 0.0);
+            styled = true;
+        } else if r.underline || r.href.is_some() {
             sp = sp.underline(look.fg(0.3));
             styled = true;
         }
@@ -598,7 +612,10 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
             links.push(Link::new(start..end, h.clone()).href(h.clone()));
         }
     }
-    let mut e = rich(content, spans).font(style).color(color);
+    let mut e = rich(content, spans)
+        .font(style)
+        .color(color)
+        .strikes(strikes);
     let has_links = !links.is_empty();
     for l in links {
         e = e.link(l);
@@ -609,9 +626,11 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
     e
 }
 
-/// A block's text: editable in place when it is plain, selectable and read-only when styled.
+/// A block's text: edited in place with its styles and mentions, read-only only where the
+/// editor would lose something (highlights, mentions the API can't write back).
 fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
     if let Some(ed) = s.editing.as_ref().filter(|e| e.block == b.id) {
+        let (wash, text, muted) = (look.wash(), look.text(), look.muted());
         return text_input(&ed.edit, style)
             .key("editor")
             .w_full()
@@ -619,13 +638,33 @@ fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look
             .min_w(0.0)
             .color(color)
             .caret(look.fg(1.0), look.fg(0.18))
+            .rich_style(RichStyle {
+                code_fg: None,
+                code_bg: look.fg(if look.dark { 0.09 } else { 0.06 }),
+                code_block_bg: look.wash(),
+                link: look.text(),
+                quote_bar: look.fg(0.3),
+                marker: None,
+            })
+            .pill_style(move |id| {
+                let page = matches!(
+                    editor::pill_atom(id),
+                    Some(Atom::Mention(m)) if m["type"] == "page" || m["type"] == "database"
+                );
+                PillStyle::new()
+                    .bg(wash)
+                    .fg(if page { text } else { muted })
+                    .radius(3.0)
+                    .pad_x(0.0)
+                    .margin_x(0.0)
+            })
             .placeholder("Empty", look.faint())
             .label("Edit block")
             .on_edit_opt(|s: &mut App| s.editing.as_mut().map(|e| &mut e.edit))
             .on_submit(|s: &mut App, tx: &mut Tx| s.edit_return(tx))
             .on_escape(|s: &mut App, _: &mut Tx| s.cancel_edit());
     }
-    if t.is_simple() && b.kind.api_name().is_some() {
+    if t.is_editable() && b.kind.api_name().is_some() {
         let id = b.id.clone();
         let shown = if t.is_empty() {
             Text::plain(" ")

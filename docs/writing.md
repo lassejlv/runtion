@@ -4,9 +4,11 @@ Every change goes straight to Notion, one after another in the order you made th
 
 ## Edit text in place
 
-Click any plain line, a paragraph, heading, list item, to-do, quote or callout, and type. **Return** saves it and opens a new line right below. **Escape** puts the text back as it was.
+Click any line, a paragraph, heading, list item, to-do, quote or callout, and type. **Return** saves it and opens a new line right below. **Shift+Return** breaks the line inside the same block. **Escape** puts the text back as it was.
 
-Lines with formatting, such as bold, links, colours or mentions, stay read-only here, because editing them as plain text would lose the formatting. Open them in Notion from the **⋯** menu.
+Formatting stays as you type: bold, italic, underline, strikethrough, inline code, links and text colours are kept and saved back as they look. **Ctrl/⌘ B**, **I** and **U** toggle bold, italic and underline on the selection. Mentions of pages, people and dates, and inline equations, move as one piece: the caret steps over them and Backspace removes them whole.
+
+Two things stay read-only, because saving them would lose something: text with a background highlight, and mentions Notion's API can't write back, such as link previews. Open those in Notion from the **⋯** menu.
 
 ## Add lines
 

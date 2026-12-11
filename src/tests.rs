@@ -47,6 +47,18 @@ fn press(rt: &mut Runtime<App>, key: Key, cmd: bool) {
     settle(rt);
 }
 
+fn home_text(rt: &Runtime<App>, block: &str) -> notion::Text {
+    let doc = rt.state.docs.get("home").expect("home is open");
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("home is a page")
+    };
+    let mut blocks = blocks.clone();
+    notion::find_block_mut(&mut blocks, block)
+        .and_then(|b| b.kind.text())
+        .cloned()
+        .unwrap_or_else(|| panic!("{block} has text"))
+}
+
 fn todo_checked(rt: &Runtime<App>, block: &str) -> bool {
     let doc = rt.state.docs.get("home").expect("home is open");
     let notion::Body::Page { blocks, .. } = &doc.body else {
@@ -126,12 +138,64 @@ fn plain_text_edits_in_place_and_return_saves_it() {
 }
 
 #[test]
-fn styled_text_stays_read_only() {
+fn styled_text_edits_in_place_and_keeps_its_styles() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-p1/text");
+    assert_eq!(
+        rt.state.editing.as_ref().map(|e| e.block.as_str()),
+        Some("h-p1")
+    );
+    rt.paste(" Then rest.");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.editing.is_none());
+    let t = home_text(&rt, "h-p1");
+    assert!(
+        t.to_plain()
+            .ends_with("leave the renderer alone. Then rest.")
+    );
+    let bold: Vec<&str> =
+        t.0.iter()
+            .filter(|r| r.bold)
+            .map(|r| r.text.as_str())
+            .collect();
+    let italic: Vec<&str> =
+        t.0.iter()
+            .filter(|r| r.italic)
+            .map(|r| r.text.as_str())
+            .collect();
+    assert_eq!(bold, ["first build"]);
+    assert_eq!(italic, ["release notes"]);
+}
+
+#[test]
+fn the_bold_shortcut_bolds_the_selection() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::Command('a'), true);
+    press(&mut rt, Key::Command('b'), true);
+    press(&mut rt, Key::Enter, false);
+    let t = home_text(&rt, "h-t3");
+    assert!(t.0.iter().all(|r| r.bold), "{t:?}");
+    assert_eq!(t.to_plain(), "Reply to the thread about the Linux build");
+}
+
+#[test]
+fn highlighted_text_stays_read_only() {
+    let mut rt = runtime();
+    let doc = rt.state.docs.get_mut("home").expect("home is open");
+    let notion::Body::Page { blocks, .. } = &mut doc.body else {
+        panic!("home is a page")
+    };
+    let b = notion::find_block_mut(blocks, "h-t3").expect("h-t3");
+    if let Some(t) = b.kind.text_mut() {
+        t.0[0].background = Some(notion::Tint::Yellow);
+    }
+    settle(&mut rt);
+    tap(&mut rt, "b-h-t3/text");
     assert!(
         rt.state.editing.is_none(),
-        "bold and italic runs would be lost as plain text"
+        "the editor has no highlight, so editing would drop it"
     );
 }
 
@@ -431,7 +495,11 @@ fn live_writes_round_trip() {
         let todo = c.append(&page.id, &NewBlock::from_markdown("[] A to-do"), None)?;
         let mid = c.append(&page.id, &NewBlock::paragraph("Between"), Some(&h.id))?;
         c.set_checked(&todo.id, true)?;
-        c.set_text(&mid.id, "paragraph", "Between, edited")?;
+        c.set_text(
+            &mid.id,
+            "paragraph",
+            &notion::Text::plain("Between, edited"),
+        )?;
         let quote = c.append(
             &page.id,
             &NewBlock {
@@ -451,6 +519,67 @@ fn live_writes_round_trip() {
         eprintln!("blocks: {kinds:?}, title: {}", doc.title);
         assert_eq!(doc.title, "Runtion write test, renamed");
         assert_eq!(kinds, ["heading_1", "quote", "to_do"]);
+
+        let styled = c.append(&page.id, &NewBlock::paragraph("Styled"), None)?;
+        let run = |text: &str| notion::Run {
+            text: text.into(),
+            ..notion::Run::default()
+        };
+        let sent = notion::Text(vec![
+            notion::Run {
+                bold: true,
+                ..run("Bold")
+            },
+            run(" and "),
+            notion::Run {
+                href: Some("https://example.com/".into()),
+                ..run("a link")
+            },
+            run(", "),
+            notion::Run {
+                color: Some(notion::Tint::Red),
+                code: true,
+                ..run("red code")
+            },
+            run(" by "),
+            notion::Run {
+                atom: Some(notion::Atom::Mention(serde_json::json!({
+                    "type": "page", "page": { "id": host.id }
+                }))),
+                ..run(&host.title)
+            },
+            run(" on "),
+            notion::Run {
+                atom: Some(notion::Atom::Mention(serde_json::json!({
+                    "type": "date", "date": { "start": "2026-12-11" }
+                }))),
+                ..run("2026-12-11")
+            },
+        ]);
+        c.set_text(&styled.id, "paragraph", &sent)?;
+        let doc = c.open(&page.id, Kind::Page)?;
+        let notion::Body::Page { blocks, .. } = &doc.body else {
+            return Err("not a page".into());
+        };
+        let got = blocks
+            .iter()
+            .find(|b| b.id == styled.id)
+            .and_then(|b| b.kind.text())
+            .ok_or("the styled block is there")?;
+        eprintln!("styled: {got:?}");
+        let find = |text: &str| got.0.iter().find(|r| r.text == text);
+        assert!(find("Bold").is_some_and(|r| r.bold));
+        assert!(find("a link").is_some_and(|r| r.href.as_deref() == Some("https://example.com/")));
+        assert!(find("red code").is_some_and(|r| r.code && r.color == Some(notion::Tint::Red)));
+        let atoms: Vec<&notion::Atom> = got.0.iter().filter_map(|r| r.atom.as_ref()).collect();
+        assert_eq!(
+            atoms,
+            sent.0
+                .iter()
+                .filter_map(|r| r.atom.as_ref())
+                .collect::<Vec<_>>()
+        );
+        assert!(got.is_editable());
         assert!(blocks.iter().any(|b| b.id == quote.id));
         assert!(matches!(
             blocks[2].kind,

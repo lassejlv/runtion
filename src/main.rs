@@ -14,6 +14,7 @@ mod blocks;
 mod cache;
 mod database;
 mod demo;
+mod editor;
 mod icons;
 mod notion;
 mod secret;
@@ -91,6 +92,8 @@ impl Palette {
 pub struct Editing {
     pub block: String,
     pub edit: TextEdit,
+    /// The text as the editor first read it back, to tell whether anything changed.
+    pub before: notion::Text,
 }
 
 /// Which menu is open, and where.
@@ -232,6 +235,8 @@ pub struct App {
     /// Where the next line goes: right after this block, or at the end of the page.
     pub draft_after: Option<String>,
     pub editing: Option<Editing>,
+    /// Whether the window last drew dark, so the editor colours text for the theme on show.
+    pub dark: std::cell::Cell<bool>,
     /// The top-level block under the pointer, which shows its handle.
     pub hover_block: Option<String>,
     pub title_edit: Option<TextEdit>,
@@ -290,6 +295,7 @@ impl App {
             draft: TextEdit::new(""),
             draft_after: None,
             editing: None,
+            dark: std::cell::Cell::new(true),
             hover_block: None,
             title_edit: None,
             confirm_trash: None,
@@ -812,40 +818,53 @@ impl App {
         self.commit_edit();
         self.commit_title();
         self.menu = None;
+        if self.open_editor(block) {
+            tx.focus("editor", false);
+        }
+    }
+
+    /// Puts a block's text in the editor, caret at the end, if the editor can hold all of it.
+    fn open_editor(&mut self, block: &str) -> bool {
+        let dark = self.dark.get();
         let text = self
             .current_blocks_mut()
             .and_then(|bs| notion::find_block_mut(bs, block))
-            .and_then(|b| b.kind.text().map(notion::Text::to_plain));
-        let Some(text) = text else { return };
-        let mut edit = TextEdit::new(text.as_str());
-        edit.anchor = text.len();
-        edit.focus = text.len();
+            .and_then(|b| b.kind.text().cloned())
+            .filter(notion::Text::is_editable);
+        let Some(text) = text else { return false };
+        let mut edit = editor::to_edit(&text, dark);
         edit.focused = true;
         self.editing = Some(Editing {
             block: block.to_owned(),
+            before: editor::from_edit(&edit),
             edit,
         });
-        tx.focus("editor", false);
+        true
     }
 
     /// Writes the block being edited back into the page and to Notion, if it changed.
     pub fn commit_edit(&mut self) {
-        let Some(Editing { block, edit }) = self.editing.take() else {
+        let Some(Editing {
+            block,
+            edit,
+            before,
+        }) = self.editing.take()
+        else {
             return;
         };
-        let text = edit.text.trim_end().to_owned();
+        let text = editor::from_edit(&edit);
+        if text == before {
+            return;
+        }
         let Some(b) = self
             .current_blocks_mut()
             .and_then(|bs| notion::find_block_mut(bs, &block))
         else {
             return;
         };
-        if b.kind.text().map(notion::Text::to_plain).as_deref() == Some(text.as_str()) {
-            return;
-        }
         let kind = b.kind.api_name();
         if let Some(t) = b.kind.text_mut() {
-            *t = notion::Text::plain(text.clone());
+            *t = text.clone();
         }
         if let Some(kind) = kind {
             self.send(Job::Edit { block, kind, text });
@@ -1936,12 +1955,7 @@ fn spec() -> AppSpec<App> {
             ("palette", |s| s.palette = Some(Palette::new(""))),
             ("palette-query", |s| s.palette = Some(Palette::new("dec"))),
             ("editing", |s| {
-                let mut edit = TextEdit::new("Write the release notes for Friday");
-                edit.focused = true;
-                s.editing = Some(Editing {
-                    block: "h-t2".into(),
-                    edit,
-                });
+                s.open_editor("h-p1");
             }),
             ("draft-after", |s| {
                 s.draft_after = Some("h-t2".into());

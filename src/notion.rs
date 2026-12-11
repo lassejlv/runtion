@@ -115,6 +115,33 @@ impl Tint {
         };
         Some((tint, background))
     }
+
+    pub const ALL: [Tint; 9] = [
+        Tint::Gray,
+        Tint::Brown,
+        Tint::Orange,
+        Tint::Yellow,
+        Tint::Green,
+        Tint::Blue,
+        Tint::Purple,
+        Tint::Pink,
+        Tint::Red,
+    ];
+
+    /// The API's name for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tint::Gray => "gray",
+            Tint::Brown => "brown",
+            Tint::Orange => "orange",
+            Tint::Yellow => "yellow",
+            Tint::Green => "green",
+            Tint::Blue => "blue",
+            Tint::Purple => "purple",
+            Tint::Pink => "pink",
+            Tint::Red => "red",
+        }
+    }
 }
 
 /// One styled run of Notion rich text.
@@ -129,6 +156,83 @@ pub struct Run {
     pub color: Option<Tint>,
     pub background: Option<Tint>,
     pub href: Option<String>,
+    /// A mention or inline equation in place of plain text; `text` is what it shows.
+    #[serde(default)]
+    pub atom: Option<Atom>,
+}
+
+/// A rich text item that is one whole thing rather than text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Atom {
+    /// A page, database, user or date mention, as the API takes it back.
+    Mention(Value),
+    Equation(String),
+    /// A mention the API can read but not write, such as a link preview.
+    Fixed,
+}
+
+impl Atom {
+    fn parse(r: &Value) -> Option<Atom> {
+        match r["type"].as_str()? {
+            "equation" => Some(Atom::Equation(
+                r["equation"]["expression"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )),
+            "mention" => {
+                let m = &r["mention"];
+                let kind = m["type"].as_str().unwrap_or_default();
+                Some(match kind {
+                    "page" | "database" | "user" => match m[kind]["id"].as_str() {
+                        Some(id) => Atom::Mention(json!({ "type": kind, kind: { "id": id } })),
+                        None => Atom::Fixed,
+                    },
+                    "date" if m["date"]["start"].is_string() => {
+                        let mut date = m["date"].clone();
+                        if let Some(o) = date.as_object_mut() {
+                            o.retain(|_, v| !v.is_null());
+                        }
+                        Atom::Mention(json!({ "type": "date", "date": date }))
+                    }
+                    _ => Atom::Fixed,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Run {
+    /// Whether it has the same look and link as `other`, so the two can be one run.
+    fn same_style(&self, other: &Run) -> bool {
+        self.atom.is_none()
+            && other.atom.is_none()
+            && self.bold == other.bold
+            && self.italic == other.italic
+            && self.code == other.code
+            && self.strike == other.strike
+            && self.underline == other.underline
+            && self.color == other.color
+            && self.background == other.background
+            && self.href == other.href
+    }
+
+    fn annotations(&self) -> Value {
+        let color = match (self.color, self.background) {
+            (Some(t), _) => t.name().to_owned(),
+            (None, Some(t)) => format!("{}_background", t.name()),
+            (None, None) => "default".to_owned(),
+        };
+        json!({
+            "bold": self.bold,
+            "italic": self.italic,
+            "strikethrough": self.strike,
+            "underline": self.underline,
+            "code": self.code,
+            "color": color,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -150,18 +254,52 @@ impl Text {
         self.0.iter().all(|r| r.text.is_empty())
     }
 
-    /// Whether editing it as plain text loses nothing: no styles, links or mentions.
-    pub fn is_simple(&self) -> bool {
-        self.0.iter().all(|r| {
-            !r.bold
-                && !r.italic
-                && !r.code
-                && !r.strike
-                && !r.underline
-                && r.color.is_none()
-                && r.background.is_none()
-                && r.href.is_none()
-        })
+    /// Whether the editor can hold all of it: everything but highlights and mentions the API
+    /// can't write back.
+    pub fn is_editable(&self) -> bool {
+        self.0
+            .iter()
+            .all(|r| r.background.is_none() && r.atom != Some(Atom::Fixed))
+    }
+
+    /// Adds a run, joining it to the last one when they look the same.
+    pub fn push(&mut self, run: Run) {
+        if run.text.is_empty() && run.atom.is_none() {
+            return;
+        }
+        match self.0.last_mut() {
+            Some(last) if last.same_style(&run) => last.text.push_str(&run.text),
+            _ => self.0.push(run),
+        }
+    }
+
+    /// The API's rich text array, with styles, links, mentions and equations.
+    pub fn to_api(&self) -> Value {
+        let mut items = Vec::new();
+        for r in &self.0 {
+            let annotations = r.annotations();
+            match &r.atom {
+                Some(Atom::Mention(m)) => items
+                    .push(json!({ "type": "mention", "mention": m, "annotations": annotations })),
+                Some(Atom::Equation(x)) => items.push(json!({
+                    "type": "equation",
+                    "equation": { "expression": x },
+                    "annotations": annotations,
+                })),
+                Some(Atom::Fixed) | None => {
+                    let link = r.href.as_ref().map(|u| json!({ "url": u }));
+                    let chars: Vec<char> = r.text.chars().collect();
+                    for c in chars.chunks(2000) {
+                        items.push(json!({
+                            "type": "text",
+                            "text": { "content": c.iter().collect::<String>(), "link": link },
+                            "annotations": annotations,
+                        }));
+                    }
+                }
+            }
+        }
+        Value::Array(items)
     }
 
     fn parse(v: &Value) -> Text {
@@ -188,6 +326,7 @@ impl Text {
                             color,
                             background,
                             href: r["href"].as_str().map(str::to_owned),
+                            atom: Atom::parse(r),
                         }
                     })
                     .collect()
@@ -1164,11 +1303,11 @@ impl Client {
         .map(drop)
     }
 
-    pub fn set_text(&self, block: &str, kind: &str, text: &str) -> Result<(), String> {
+    pub fn set_text(&self, block: &str, kind: &str, text: &Text) -> Result<(), String> {
         self.send(
             "PATCH",
             &format!("blocks/{block}"),
-            Some(json!({ kind: { "rich_text": rich(text) } })),
+            Some(json!({ kind: { "rich_text": text.to_api() } })),
         )
         .map(drop)
     }
@@ -1526,7 +1665,38 @@ mod tests {
         assert!(t.0[0].bold);
         assert_eq!(t.0[1].href.as_deref(), Some("https://example.com"));
         assert_eq!(t.0[1].background, Some(Tint::Red));
-        assert!(!t.is_simple());
+        assert!(!t.is_editable(), "the editor has no highlight");
+    }
+
+    #[test]
+    fn mentions_and_equations_become_atoms() {
+        let v = json!([
+            { "type": "mention", "plain_text": "Roadmap", "href": "https://www.notion.so/abc",
+              "mention": { "type": "page", "page": { "id": "abc" } }, "annotations": { "bold": true } },
+            { "type": "mention", "plain_text": "@Today",
+              "mention": { "type": "date", "date": { "start": "2026-12-11", "end": null } } },
+            { "type": "equation", "plain_text": "e=mc^2", "equation": { "expression": "e=mc^2" } }
+        ]);
+        let t = Text::parse(&v);
+        assert_eq!(
+            t.0[0].atom,
+            Some(Atom::Mention(
+                json!({ "type": "page", "page": { "id": "abc" } })
+            ))
+        );
+        assert!(matches!(t.0[1].atom, Some(Atom::Mention(_))));
+        assert_eq!(t.0[2].atom, Some(Atom::Equation("e=mc^2".into())));
+        assert!(t.is_editable());
+        let api = t.to_api();
+        assert_eq!(api[0]["annotations"]["bold"], true);
+        assert_eq!(api[2]["equation"]["expression"], "e=mc^2");
+
+        let preview = json!([{ "type": "mention", "plain_text": "github.com",
+            "mention": { "type": "link_preview", "link_preview": { "url": "https://github.com" } } }]);
+        assert!(
+            !Text::parse(&preview).is_editable(),
+            "the API can't write a link preview back"
+        );
     }
 
     #[test]

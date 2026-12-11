@@ -2,8 +2,8 @@
 //! render, so every render is the same on every machine.
 
 use crate::notion::{
-    Block, BlockKind as K, Body, Cell, Column, Comment, Doc, Icon, Item, Kind, Parent, Row, Run,
-    Text, Tint,
+    Atom, Block, BlockKind as K, Body, Cell, Column, Comment, Doc, Icon, Item, Kind, Parent, Row,
+    Run, Text, Tint,
 };
 
 fn item(id: &str, kind: Kind, title: &str, icon: Option<&str>, parent: Parent) -> Item {
@@ -68,6 +68,11 @@ fn runs(parts: &[(&str, &str)]) -> Text {
                         "blue" => r.color = Some(Tint::Blue),
                         "yellow-bg" => r.background = Some(Tint::Yellow),
                         f if f.starts_with("http") => r.href = Some(f.into()),
+                        f if f.starts_with('@') => {
+                            r.atom = Some(Atom::Mention(serde_json::json!({
+                                "type": "page", "page": { "id": &f[1..] }
+                            })))
+                        }
                         _ => {}
                     }
                 }
@@ -112,8 +117,8 @@ pub fn doc(id: &str) -> Option<Doc> {
                 b("h-t3", K::Todo { text: t("Reply to the thread about the Linux build"), checked: false }),
                 b("h-h2", K::Heading { level: 2, text: t("Notes"), toggle: false }),
                 b("h-b1", K::Bulleted(runs(&[("", "Read pages, databases, toggles, callouts, tables and code")]))),
-                b("h-b2", K::Bulleted(runs(&[("", "Tick to-dos and edit plain text in place; changes go straight to Notion")]))).with(vec![
-                    b("h-b2a", K::Bulleted(t("Styled text stays read-only so nothing gets flattened"))),
+                b("h-b2", K::Bulleted(runs(&[("", "Tick to-dos and edit text in place; changes go straight to Notion")]))).with(vec![
+                    b("h-b2a", K::Bulleted(runs(&[("", "Keeps "), ("b", "bold"), ("", ", "), ("red", "colours"), ("", " and mentions like "), ("@reading", "Reading list"), ("", " as you type")]))),
                 ]),
                 b("h-b3", K::Bulleted(runs(&[("", "Open anything in the browser from the toolbar, or follow a "), ("https://www.notion.so", "link")]))),
                 b("h-q", K::Quote(t("Make it work, make it right, make it fast."))),

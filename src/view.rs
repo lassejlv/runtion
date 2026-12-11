@@ -86,23 +86,31 @@ impl Look {
         }
     }
     pub fn tint(&self, t: Tint) -> Color {
-        let hue = match t {
-            Tint::Gray => return self.muted(),
-            Tint::Brown => 55.0,
-            Tint::Orange => 50.0,
-            Tint::Yellow => 85.0,
-            Tint::Green => 150.0,
-            Tint::Blue => 245.0,
-            Tint::Purple => 300.0,
-            Tint::Pink => 350.0,
-            Tint::Red => 25.0,
-        };
-        let chroma = if matches!(t, Tint::Brown) { 0.06 } else { 0.13 };
-        if self.dark {
-            oklch(0.74, chroma, hue)
-        } else {
-            oklch(0.55, chroma, hue)
+        match t {
+            Tint::Gray => self.muted(),
+            _ => tint_color(t, self.dark),
         }
+    }
+}
+
+/// A Notion colour for text on the theme's page, opaque.
+pub fn tint_color(t: Tint, dark: bool) -> Color {
+    let hue = match t {
+        Tint::Gray => return oklch(if dark { 0.64 } else { 0.54 }, 0.0, 0.0),
+        Tint::Brown => 55.0,
+        Tint::Orange => 50.0,
+        Tint::Yellow => 85.0,
+        Tint::Green => 150.0,
+        Tint::Blue => 245.0,
+        Tint::Purple => 300.0,
+        Tint::Pink => 350.0,
+        Tint::Red => 25.0,
+    };
+    let chroma = if matches!(t, Tint::Brown) { 0.06 } else { 0.13 };
+    if dark {
+        oklch(0.74, chroma, hue)
+    } else {
+        oklch(0.55, chroma, hue)
     }
 }
 
@@ -168,6 +176,7 @@ pub fn shortcut(key: &str) -> String {
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
+    s.dark.set(dark);
     let alpha = page_alpha(s, cx);
     let mut k = kit(dark);
     let hex = |h: &str| rune::color::hex(h).expect("a valid colour");

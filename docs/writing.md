@@ -23,7 +23,7 @@ Pick from the **/** menu in an empty line and the line becomes that block; on a 
 
 Notion's API can't move a block or change its type, so Tab, Shift+Tab and Backspace on a list item write the block again in its new place and delete the old one. A block with blocks inside it stays where it is: move its children first.
 
-Formatting stays as you type: bold, italic, underline, strikethrough, inline code, links and text colours are kept and saved back as they look. **Ctrl/⌘ B**, **I** and **U** toggle bold, italic and underline on the selection. Mentions of pages, people and dates, and inline equations, move as one piece: the caret steps over them and Backspace removes them whole.
+Formatting stays as you type: bold, italic, underline, strikethrough, inline code, links and text colours are kept and saved back as they look. Select text and a toolbar shows above it, with bold, italic, underline, strikethrough, code, link and text colour. The keys are Notion's: **Ctrl/⌘ B**, **I** and **U**, **Ctrl/⌘ Shift S** for strikethrough, **Ctrl/⌘ E** for code, and **Ctrl/⌘ K** to link the selection (with nothing selected, Ctrl/⌘ K still searches). Mentions of pages, people and dates, and inline equations, move as one piece: the caret steps over them and Backspace removes them whole.
 
 Two things stay read-only, because saving them would lose something: text with a background highlight, and mentions Notion's API can't write back, such as link previews. Open those in Notion from the **⋯** menu.
 

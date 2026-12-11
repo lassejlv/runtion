@@ -1,9 +1,9 @@
 //! Writing on a page as in Notion: every text block is a field, and Return, Backspace, Delete,
 //! the arrows and Tab move text and the caret from block to block.
 
-use rune::{Icon, Key, KeyEvent, TextEdit, Tx};
+use rune::{Icon, Key, KeyEvent, Mark, TextEdit, Tx};
 
-use crate::notion::{self, Block, BlockKind, Body, NewBlock, Text};
+use crate::notion::{self, Block, BlockKind, Body, NewBlock, Text, Tint};
 use crate::worker::Job;
 use crate::{App, Editing, editor, icons};
 
@@ -175,11 +175,12 @@ impl App {
         self.standin.as_mut().map(|(_, e)| e)
     }
 
-    /// A field took or lost focus: open its block for editing, or save it.
+    /// A field took or lost focus: open its block for editing, or save it. Typing a link for
+    /// the selection takes the focus without leaving the block.
     pub fn field_focus(&mut self, id: &str, focused: bool) {
         let mine = self.editing.as_ref().is_some_and(|e| e.block == id);
         if !focused {
-            if mine {
+            if mine && self.link_draft.is_none() {
                 self.commit_edit();
             }
             return;
@@ -434,9 +435,111 @@ impl App {
         Some(temp)
     }
 
+    /// The selection in the block being edited, when there is one.
+    pub fn selecting(&self) -> bool {
+        self.editing.as_ref().is_some_and(|e| {
+            let (a, b) = e.edit.range();
+            a != b
+        })
+    }
+
+    /// Whether the selection carries `mark` all through.
+    pub fn has_format(&self, mark: &Mark) -> bool {
+        self.editing.as_ref().is_some_and(|e| e.edit.has_mark(mark))
+    }
+
+    /// The Notion colour of the selection's text, if it has one.
+    pub fn selection_tint(&self) -> Option<Tint> {
+        let hex = self.editing.as_ref()?.edit.active_color()?;
+        editor::tint_of(hex)
+    }
+
+    pub fn toggle_format(&mut self, mark: Mark) {
+        if let Some(e) = self.editing.as_mut() {
+            e.edit.toggle_mark(mark);
+        }
+    }
+
+    pub fn set_tint(&mut self, tint: Option<Tint>) {
+        let dark = self.dark.get();
+        if let Some(e) = self.editing.as_mut() {
+            let hex = tint.map(|t| editor::tint_hex(t, dark));
+            e.edit.set_color(hex.as_deref());
+        }
+        self.colors_open = false;
+    }
+
+    /// Opens the link box for the selection, holding the link it has.
+    pub fn open_link(&mut self) {
+        if !self.selecting() {
+            return;
+        }
+        let Some(e) = self.editing.as_mut() else {
+            return;
+        };
+        let mut draft = TextEdit::new(e.edit.active_link().unwrap_or_default());
+        draft.set_caret(draft.text.len());
+        draft.focused = true;
+        e.edit.focused = false;
+        self.link_draft = Some(draft);
+        self.colors_open = false;
+    }
+
+    /// Links the selection to what was typed (an empty box takes the link off), then goes back
+    /// to the text.
+    pub fn apply_link(&mut self) {
+        let Some(draft) = self.link_draft.take() else {
+            return;
+        };
+        let url = draft.text.trim();
+        let url = if url.is_empty() || url.contains("://") || url.starts_with('/') {
+            url.to_owned()
+        } else {
+            format!("https://{url}")
+        };
+        if let Some(e) = self.editing.as_mut() {
+            e.edit
+                .set_link(Some(url.as_str()).filter(|u| !u.is_empty()));
+            e.edit.focused = true;
+        }
+    }
+
+    pub fn close_link(&mut self) {
+        if self.link_draft.take().is_some()
+            && let Some(e) = self.editing.as_mut()
+        {
+            e.edit.focused = true;
+        }
+    }
+
+    /// The link box lost focus to something other than the text: the edit ends there.
+    pub fn link_blur(&mut self) {
+        if self.link_draft.take().is_some() {
+            self.commit_edit();
+        }
+    }
+
+    /// Notion's formatting keys the editor doesn't have: strikethrough, inline code and link.
+    fn format_key(&mut self, ev: &KeyEvent) -> bool {
+        let m = ev.mods;
+        if !m.cmd || m.alt {
+            return false;
+        }
+        let Key::Command(c) = ev.key else {
+            return false;
+        };
+        match (c.to_ascii_lowercase(), m.shift) {
+            ('s', true) => self.toggle_format(Mark::Strike),
+            ('e', false) => self.toggle_format(Mark::Code),
+            ('k', false) if self.selecting() => self.open_link(),
+            _ => return false,
+        }
+        true
+    }
+
     /// Keys the field gets before its editor: the ones that cross from block to block.
     pub fn field_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.slash_key(ev, tx) {
+        if self.slash_key(ev, tx) || self.format_key(ev) {
             return true;
         }
         let Some(e) = &self.editing else {

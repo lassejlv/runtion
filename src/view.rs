@@ -177,11 +177,13 @@ pub fn shortcut(key: &str) -> String {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     s.dark.set(dark);
-    s.caret.set(
-        s.editing
-            .as_ref()
-            .and_then(|e| cx.caret(&format!("b-{}", e.block))),
-    );
+    let caret = s
+        .editing
+        .as_ref()
+        .and_then(|e| cx.caret(&format!("b-{}", e.block)));
+    if caret.is_some() || s.link_draft.is_none() {
+        s.caret.set(caret);
+    }
     let alpha = page_alpha(s, cx);
     let mut k = kit(dark);
     let hex = |h: &str| rune::color::hex(h).expect("a valid colour");

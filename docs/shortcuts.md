@@ -20,6 +20,8 @@ On macOS use ⌘ where this says Ctrl.
 | Tab, Shift Tab (editing) | Nest inside the block above, or move back out |
 | Ctrl Return (editing) | Tick or untick the to-do |
 | Ctrl B, Ctrl I, Ctrl U (editing) | Bold, italic, underline |
+| Ctrl Shift S, Ctrl E (editing) | Strikethrough, inline code |
+| Ctrl K with text selected | Link the selection |
 | / (editing) | Block menu: type to filter, ↑ ↓ Return to pick |
 | Escape (editing) | Save and leave the block |
 | Right-click a block | Block menu: turn into, delete |

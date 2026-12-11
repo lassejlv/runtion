@@ -20,7 +20,7 @@ pub fn tint_hex(t: Tint, dark: bool) -> String {
 }
 
 /// The Notion colour an editor colour stands for, in either theme.
-fn tint_of(hex: &str) -> Option<Tint> {
+pub fn tint_of(hex: &str) -> Option<Tint> {
     [false, true]
         .into_iter()
         .flat_map(|dark| Tint::ALL.into_iter().map(move |t| (t, dark)))

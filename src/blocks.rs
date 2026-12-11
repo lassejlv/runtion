@@ -3,8 +3,8 @@
 use rune::text::{Link, Span};
 use rune::tok::TextStyle;
 use rune::{
-    Align, Color, Cursor, El, KeyEvent, PillStyle, RichStyle, Side, SurfaceFit, Tx, col, el, icon,
-    rich, row, spacer, text, text_input,
+    Align, Color, Cursor, El, KeyEvent, Mark, PillStyle, RichStyle, Side, SurfaceFit, Tx, col, el,
+    icon, rich, row, spacer, text, text_input,
 };
 use rune_kit::{
     Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem, Placement, Popover,
@@ -82,6 +82,7 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         c = c.child(draft(s, look, blocks.is_empty()));
     }
     slash_menu(s, look, layer);
+    format_bar(s, look, layer);
     let at = match &s.menu {
         Some(MenuAt::Block(_, p)) => Some(*p),
         _ => None,
@@ -98,6 +99,166 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     let c = menu.min_width(200.0).build(k, layer);
     let band = d.cover.as_ref().map(|url| cover(s, url, look));
     reading_column_with(band, c)
+}
+
+/// Notion's selection toolbar, above the caret while text in a block is selected: bold,
+/// italic, underline, strikethrough, code, link and text colour. Pressing it leaves the
+/// selection where it is.
+fn format_bar(s: &App, look: &Look, layer: &mut Vec<El>) {
+    let linking = s.link_draft.is_some();
+    if !(s.selecting() || linking) {
+        return;
+    }
+    let Some([x, y, _, h]) = s.caret.get() else {
+        return;
+    };
+    let k = &look.k;
+    let tool = |key: &str, glyph: &'static rune::Icon, label: &str, on: bool| {
+        row()
+            .key(key.to_owned())
+            .size(28.0, 28.0)
+            .center()
+            .radius(6.0)
+            .fill(if on {
+                look.selected()
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(label.to_owned())
+            .child(icon(glyph, 16.0).color(if on { look.fg(1.0) } else { look.muted() }))
+    };
+    let marks: [(&str, &'static rune::Icon, &str, Mark); 5] = [
+        ("fmt-bold", &icons::BOLD, "Bold", Mark::Bold),
+        ("fmt-italic", &icons::ITALIC, "Italic", Mark::Italic),
+        (
+            "fmt-underline",
+            &icons::UNDERLINE,
+            "Underline",
+            Mark::Underline,
+        ),
+        (
+            "fmt-strike",
+            &icons::STRIKETHROUGH,
+            "Strikethrough",
+            Mark::Strike,
+        ),
+        ("fmt-code", &icons::CODE, "Code", Mark::Code),
+    ];
+    let mut bar = row().key("format-bar").gap(2.0).padding(4.0).center_y();
+    for (key, glyph, label, mark) in marks {
+        let on = s.has_format(&mark);
+        bar = bar.child(
+            tool(key, glyph, label, on).on_press(move |s: &mut App| s.toggle_format(mark.clone())),
+        );
+    }
+    let linked = s
+        .editing
+        .as_ref()
+        .is_some_and(|e| e.edit.active_link().is_some());
+    bar = bar
+        .child(el().w(1.0).h(18.0).mx(2.0).fill(look.line()))
+        .child(
+            tool("fmt-link", &icons::LINK, "Link", linked || linking).on_press(|s: &mut App| {
+                if s.link_draft.is_some() {
+                    s.close_link();
+                } else {
+                    s.open_link();
+                }
+            }),
+        )
+        .child({
+            let tint = s.selection_tint();
+            tool(
+                "fmt-color",
+                &icons::TEXT_COLOR,
+                "Text colour",
+                s.colors_open,
+            )
+            .child(
+                el().pin(None, None, Some(6.0), Some(4.0))
+                    .size(16.0, 2.0)
+                    .radius(1.0)
+                    .fill(tint.map_or(Color::TRANSPARENT, |t| look.tint(t))),
+            )
+            .on_press(|s: &mut App| s.colors_open = !s.colors_open)
+        });
+    let mut panel = col().gap(4.0).child(bar);
+    if s.colors_open {
+        let current = s.selection_tint();
+        let mut swatches = row().key("colors").gap(2.0).padding(4.0).pt(0.0);
+        let choices = std::iter::once(None).chain(crate::notion::Tint::ALL.into_iter().map(Some));
+        for t in choices {
+            let name = t.map_or("default", |t| t.name());
+            swatches = swatches.child(
+                row()
+                    .key(format!("color-{name}"))
+                    .size(24.0, 24.0)
+                    .center()
+                    .radius(5.0)
+                    .border(
+                        1.0,
+                        if current == t {
+                            look.fg(0.4)
+                        } else {
+                            look.line()
+                        },
+                    )
+                    .hover(look.wash())
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label(format!("{name} text"))
+                    .child(
+                        text("A")
+                            .font(look.style(13.0, 16.0, 500.0))
+                            .color(t.map_or(look.text(), |t| look.tint(t))),
+                    )
+                    .on_press(move |s: &mut App| s.set_tint(t)),
+            );
+        }
+        panel = panel.child(swatches);
+    }
+    if let Some(draft) = &s.link_draft {
+        panel = panel.child(
+            text_input(draft, look.style(13.0, 18.0, 400.0))
+                .key("link-draft")
+                .single_line()
+                .w(260.0)
+                .h(30.0)
+                .px(8.0)
+                .mx(4.0)
+                .mb(4.0)
+                .radius(6.0)
+                .fill(look.wash())
+                .color(look.text())
+                .caret(look.fg(1.0), look.fg(0.18))
+                .placeholder("Paste or type a link", look.faint())
+                .label("Link")
+                .on_edit_opt(|s: &mut App| s.link_draft.as_mut())
+                .on_submit(|s: &mut App, _: &mut Tx| s.apply_link())
+                .on_escape(|s: &mut App, _: &mut Tx| s.close_link())
+                .on_focus_change(|s: &mut App, focused: bool, _: &mut Tx| {
+                    if !focused {
+                        s.link_blur();
+                    }
+                }),
+        );
+    }
+    layer.push(
+        el().key("format-anchor")
+            .pin(Some(x), Some(y), None, None)
+            .size(1.0, h)
+            .a11y_hidden(),
+    );
+    let surface = rune_kit::popover::raised(k, panel.preserve_focus_on_press(true), 8.0);
+    layer.push(surface.key("format-panel").anchored(
+        "format-anchor",
+        Side::Top,
+        Align::Center,
+        8.0,
+    ));
 }
 
 /// Notion's "/" menu: under the caret while a "/" is being typed in a block, filtered by

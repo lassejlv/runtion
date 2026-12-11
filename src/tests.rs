@@ -425,6 +425,77 @@ fn slash_divider_goes_below_a_line_with_text() {
     );
 }
 
+fn select_all_of(rt: &mut Runtime<App>, block: &str) {
+    tap(rt, &format!("b-{block}/text"));
+    press(rt, Key::Command('a'), true);
+}
+
+#[test]
+fn the_selection_toolbar_formats_and_keeps_the_selection() {
+    let mut rt = runtime();
+    select_all_of(&mut rt, "h-t3");
+    assert!(
+        rt.find("format-bar").is_some(),
+        "the toolbar shows over a selection"
+    );
+    tap(&mut rt, "fmt-italic");
+    assert_eq!(
+        editing(&rt),
+        Some("h-t3"),
+        "pressing the toolbar keeps the block open"
+    );
+    assert!(rt.state.selecting(), "and the selection");
+    tap(&mut rt, "fmt-color");
+    tap(&mut rt, "color-red");
+    press(&mut rt, Key::Escape, false);
+    let t = home_text(&rt, "h-t3");
+    assert!(
+        t.0.iter()
+            .all(|r| r.italic && r.color == Some(notion::Tint::Red)),
+        "{t:?}"
+    );
+}
+
+#[test]
+fn notion_formatting_keys_strike_code_and_link() {
+    let mut rt = runtime();
+    select_all_of(&mut rt, "h-t3");
+    rt.key(KeyEvent {
+        key: Key::Command('s'),
+        mods: Mods {
+            cmd: true,
+            ctrl: !cfg!(target_os = "macos"),
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    settle(&mut rt);
+    press(&mut rt, Key::Command('e'), true);
+    press(&mut rt, Key::Command('k'), true);
+    assert!(rt.state.link_draft.is_some(), "the link box opens");
+    assert!(rt.state.palette.is_none(), "not search");
+    rt.paste("example.com");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.link_draft.is_none());
+    assert_eq!(editing(&rt), Some("h-t3"), "back in the text");
+    press(&mut rt, Key::Escape, false);
+    let t = home_text(&rt, "h-t3");
+    assert!(
+        t.0.iter()
+            .all(|r| r.strike && r.code && r.href.as_deref() == Some("https://example.com")),
+        "{t:?}"
+    );
+}
+
+#[test]
+fn ctrl_k_without_a_selection_still_searches() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::Command('k'), true);
+    assert!(rt.state.palette.is_some());
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
@@ -858,7 +929,11 @@ fn live_writes_round_trip() {
         assert_eq!(kinds, ["heading_1", "quote", "to_do"]);
 
         for kind in ["divider", "table_of_contents"] {
-            c.append(&page.id, &NewBlock::of_kind(kind, notion::Text::default()), None)?;
+            c.append(
+                &page.id,
+                &NewBlock::of_kind(kind, notion::Text::default()),
+                None,
+            )?;
         }
         let styled = c.append(&page.id, &NewBlock::paragraph("Styled"), None)?;
         let run = |text: &str| notion::Run {

@@ -240,6 +240,10 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Whether the window last drew dark, so the editor colours text for the theme on show.
     pub dark: std::cell::Cell<bool>,
+    /// The link being typed for the selection in the block being edited.
+    pub link_draft: Option<TextEdit>,
+    /// The selection toolbar's text colours are showing.
+    pub colors_open: bool,
     /// The "/" menu's highlighted row, for the query it was picked under.
     pub slash_active: (String, usize),
     /// A "/" menu closed with Escape: its block and where its "/" is.
@@ -313,6 +317,8 @@ impl App {
             editing: None,
             dark: std::cell::Cell::new(true),
             standin: None,
+            link_draft: None,
+            colors_open: false,
             slash_active: (String::new(), 0),
             slash_closed: None,
             caret: std::cell::Cell::new(None),

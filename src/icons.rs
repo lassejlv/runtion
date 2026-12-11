@@ -17,6 +17,11 @@ pub static ARROW_RETURN: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4V10A5 5 0 0 1 15 15H4"/> <path d="M9 10L4 15L9 20"/></g>"#,
 };
+pub static BOLD: Icon = Icon {
+    name: "lunicons-bold",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12H13a4 4 0 0 1 0 8H7V4H12a4 4 0 0 1 0 8"/></g>"#,
+};
 pub static CARET_DOWN: Icon = Icon {
     name: "lunicons-caret-down",
     view: 24.0,
@@ -51,6 +56,11 @@ pub static CHEVRON_RIGHT: Icon = Icon {
     name: "lunicons-chevron-right",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6L15 12L9 18"/></g>"#,
+};
+pub static CODE: Icon = Icon {
+    name: "lunicons-code",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8L3 12L7 16"/> <path d="M17 8L21 12L17 16"/> <path d="M13.5 5L10.5 19"/></g>"#,
 };
 pub static COMMENT: Icon = Icon {
     name: "lunicons-comment",
@@ -112,6 +122,11 @@ pub static INFO: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/> <path d="M12 7h0"/> <path d="M12 11V17"/></g>"#,
 };
+pub static ITALIC: Icon = Icon {
+    name: "lunicons-italic",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H18"/> <path d="M6 20H14"/> <path d="M13.75 5L10.25 19"/></g>"#,
+};
 pub static LINK: Icon = Icon {
     name: "lunicons-link",
     view: 24.0,
@@ -167,10 +182,20 @@ pub static SORT_DESCENDING: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20L7 4"/> <path d="M4 7L7 4L10 7"/> <path d="M14 18L16 18"/> <path d="M14 12L18 12"/> <path d="M14 6L20 6"/></g>"#,
 };
+pub static STRIKETHROUGH: Icon = Icon {
+    name: "lunicons-strikethrough",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15.46 6A4 4 0 1 0 12 12A4 4 0 1 1 8.54 18"/> <path d="M4 12H20"/></g>"#,
+};
 pub static TABLE: Icon = Icon {
     name: "lunicons-table",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/> <path d="M3 9H21"/> <path d="M3 15H21"/> <path d="M9 3V21"/></g>"#,
+};
+pub static TEXT_COLOR: Icon = Icon {
+    name: "lunicons-text-color",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15L12 4L17 15"/> <path d="M8.8 11H15.2"/> <path d="M4 20H20"/></g>"#,
 };
 pub static TRASH: Icon = Icon {
     name: "lunicons-trash",
@@ -181,6 +206,11 @@ pub static TYPE: Icon = Icon {
     name: "lunicons-type",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7V5.5A1.5 1.5 0 0 1 6.5 4H17.5A1.5 1.5 0 0 1 19 5.5V7"/> <path d="M12 4V20"/> <path d="M9 20H15"/></g>"#,
+};
+pub static UNDERLINE: Icon = Icon {
+    name: "lunicons-underline",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4V10a5 5 0 0 0 10 0V4"/> <path d="M5 20H19"/></g>"#,
 };
 pub static X: Icon = Icon {
     name: "lunicons-x",

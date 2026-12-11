@@ -48,6 +48,10 @@ pub enum Job {
     Delete {
         block: String,
     },
+    /// Brings a block back from the trash, in its place, with what's inside it.
+    RestoreBlock {
+        id: String,
+    },
     CreatePage {
         parent: Parent,
         title_prop: String,
@@ -173,6 +177,7 @@ impl Job {
                 | Job::Append { .. }
                 | Job::Replace { .. }
                 | Job::Delete { .. }
+                | Job::RestoreBlock { .. }
                 | Job::CreatePage { .. }
                 | Job::Rename { .. }
                 | Job::Trash { .. }
@@ -232,6 +237,7 @@ impl Job {
                 temp,
             },
             Job::Delete { block } => Job::Delete { block: r(block) },
+            Job::RestoreBlock { id } => Job::RestoreBlock { id: r(id) },
             Job::CreatePage {
                 parent,
                 title_prop,
@@ -458,6 +464,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             Err(e) => failed(e),
         },
         Job::Delete { block } => client.delete_block(&block).err().and_then(failed),
+        Job::RestoreBlock { id } => client.restore_block(&id).err().and_then(failed),
         Job::CreatePage {
             parent,
             title_prop,

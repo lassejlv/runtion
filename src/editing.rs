@@ -4,6 +4,7 @@
 use rune::{Drag, Icon, Key, KeyEvent, Mark, Phase, TextEdit, Tx};
 
 use crate::notion::{self, Block, BlockKind, Body, NewBlock, Place, Text, Tint};
+use crate::undo::Step;
 use crate::worker::Job;
 use crate::{App, Editing, editor, icons};
 
@@ -130,6 +131,23 @@ pub struct BlockDrag {
     pub id: String,
     pub over: Option<(String, bool)>,
     pub moved: bool,
+}
+
+/// Whether `ev` is undo (`Some(false)`) or redo (`Some(true)`): Ctrl/Cmd Z, with Shift to redo,
+/// and Ctrl Y off macOS.
+pub fn undo_key(ev: &KeyEvent) -> Option<bool> {
+    let m = ev.mods;
+    let Key::Command(c) = ev.key else {
+        return None;
+    };
+    if !m.cmd || m.alt {
+        return None;
+    }
+    match c.to_ascii_lowercase() {
+        'z' => Some(m.shift),
+        'y' if !cfg!(target_os = "macos") && !m.shift => Some(true),
+        _ => None,
+    }
 }
 
 /// Whether the editor can hold all of `b`'s text, so its field takes typing.
@@ -266,7 +284,7 @@ impl App {
     }
 
     /// Puts `text` in block `id`, here and in Notion.
-    fn set_block_text(&mut self, id: &str, text: Text) {
+    pub fn set_block_text(&mut self, id: &str, text: Text) {
         let Some(b) = self
             .current_blocks_mut()
             .and_then(|bs| notion::find_block_mut(bs, id))
@@ -279,13 +297,18 @@ impl App {
         if b.kind.text() == Some(&text) {
             return;
         }
-        if let Some(t) = b.kind.text_mut() {
-            *t = text.clone();
-        }
+        let Some(t) = b.kind.text_mut() else {
+            return;
+        };
+        let old = std::mem::replace(t, text.clone());
         self.send(Job::Edit {
             block: id.to_owned(),
             kind,
             text,
+        });
+        self.record(Step::Text {
+            id: id.to_owned(),
+            text: old,
         });
     }
 
@@ -456,6 +479,7 @@ impl App {
             at,
             temp: temp.clone(),
         });
+        self.record(Step::Trash { id: temp.clone() });
         Some(temp)
     }
 
@@ -543,6 +567,29 @@ impl App {
         }
     }
 
+    /// Undo and redo in a block: its own typing first, then the page's changes, staying in the
+    /// block when it's still there.
+    fn history_key(&mut self, ev: &KeyEvent) -> bool {
+        let Some(redo) = undo_key(ev) else {
+            return false;
+        };
+        let Some(e) = self.editing.as_ref() else {
+            return false;
+        };
+        let (undos, redos) = e.edit.history_len();
+        if (redo && redos > 0) || (!redo && undos > 0) {
+            return false;
+        }
+        let id = e.block.clone();
+        if redo {
+            self.redo();
+        } else {
+            self.undo();
+        }
+        self.open_editor(&id, Caret::End);
+        true
+    }
+
     /// Notion's formatting keys the editor doesn't have: strikethrough, inline code and link.
     fn format_key(&mut self, ev: &KeyEvent) -> bool {
         let m = ev.mods;
@@ -563,7 +610,7 @@ impl App {
 
     /// Keys the field gets before its editor: the ones that cross from block to block.
     pub fn field_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.slash_key(ev, tx) || self.format_key(ev) {
+        if self.slash_key(ev, tx) || self.format_key(ev) || self.history_key(ev) {
             return true;
         }
         let Some(e) = &self.editing else {
@@ -918,6 +965,7 @@ impl App {
         };
         let temp = self.next_temp();
         self.editing = None;
+        let back = self.restore_step(&id);
         let Some(blocks) = self.current_blocks_mut() else {
             return;
         };
@@ -946,6 +994,7 @@ impl App {
             at: after.map_or(Place::End, Place::After),
             temp: temp.clone(),
         });
+        self.record_replace(back, &temp);
         self.open_editor(&temp, Caret::At(at));
     }
 
@@ -1060,6 +1109,7 @@ impl App {
             return;
         };
         let temp = self.next_temp();
+        let back = self.restore_step(id);
         let Some(blocks) = self.current_blocks_mut() else {
             return;
         };
@@ -1085,7 +1135,19 @@ impl App {
             old: id.to_owned(),
             new,
             at,
-            temp,
+            temp: temp.clone(),
+        });
+        self.record_replace(back, &temp);
+    }
+
+    /// A block written again somewhere as `temp`, its old self gone: undo brings the old one back
+    /// and drops the new.
+    fn record_replace(&mut self, old: Option<Step>, temp: &str) {
+        if let Some(old) = old {
+            self.record(old);
+        }
+        self.record(Step::Trash {
+            id: temp.to_owned(),
         });
     }
 
@@ -1128,7 +1190,14 @@ impl App {
             return;
         };
         let (list, owner) = notion::list_at(blocks, &path);
-        list[path[path.len() - 1]] = new.local(temp.clone());
+        let index = path[path.len() - 1];
+        let back = Step::Restore {
+            id: block.to_owned(),
+            owner: owner.clone(),
+            index,
+            block: list[index].clone(),
+        };
+        list[index] = new.local(temp.clone());
         self.send(Job::Replace {
             parent: owner.unwrap_or_else(|| page.clone()),
             page,
@@ -1137,6 +1206,7 @@ impl App {
             at: Place::After(block.to_owned()),
             temp: temp.clone(),
         });
+        self.record_replace(Some(back), &temp);
         if let Some(at) = caret {
             self.open_editor(&temp, Caret::At(at));
         }

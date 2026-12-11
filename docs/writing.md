@@ -17,6 +17,7 @@ A page is one long piece of text, as in Notion. Click anywhere in a paragraph, h
 | **Tab** / **Shift+Tab** | Nest the block inside the one above, or move it back out |
 | **Ctrl/⌘ Return** | Ticks or unticks the to-do |
 | **/** | Opens the block menu: text, headings, lists, to-do, toggle, quote, callout, divider, page, table of contents. Type to filter, ↑ ↓ to pick, Return to apply, Escape to close |
+| **Ctrl/⌘ Z**, **Ctrl/⌘ Shift Z** | Undo and redo: typing in the block first, then the page's changes (text, new and deleted blocks, moves, turn into, ticks) |
 | **Escape** | Saves and leaves the block |
 
 Pick from the **/** menu in an empty line and the line becomes that block; on a line with text, the new block goes below it.
@@ -26,6 +27,10 @@ Notion's API can't move a block or change its type, so Tab, Shift+Tab and Backsp
 Formatting stays as you type: bold, italic, underline, strikethrough, inline code, links and text colours are kept and saved back as they look. Select text and a toolbar shows above it, with bold, italic, underline, strikethrough, code, link and text colour. The keys are Notion's: **Ctrl/⌘ B**, **I** and **U**, **Ctrl/⌘ Shift S** for strikethrough, **Ctrl/⌘ E** for code, and **Ctrl/⌘ K** to link the selection (with nothing selected, Ctrl/⌘ K still searches). Mentions of pages, people and dates, and inline equations, move as one piece: the caret steps over them and Backspace removes them whole.
 
 Two things stay read-only, because saving them would lose something: text with a background highlight, and mentions Notion's API can't write back, such as link previews. Open those in Notion from the **⋯** menu.
+
+## Undo
+
+**Ctrl/⌘ Z** takes back the last change on the page, and **Ctrl/⌘ Shift Z** (or Ctrl Y on Windows and Linux) puts it back. Undo works in reverse order. In a block you're typing in, it undoes the typing first. Notion brings a block out of its trash at the end of the page rather than where it was, so undoing a delete or a move writes the block again in its old place. The block it writes is a new one: comments on the old block stay with the old one. History starts over when you open another page.
 
 ## Add lines
 

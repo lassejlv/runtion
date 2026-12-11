@@ -1405,6 +1405,16 @@ impl Client {
             .ok_or_else(|| "Notion didn't return the new block.".to_owned())
     }
 
+    /// Brings a deleted block back, where it was and with its children.
+    pub fn restore_block(&self, block: &str) -> Result<(), String> {
+        self.send(
+            "PATCH",
+            &format!("blocks/{block}"),
+            Some(json!({ "in_trash": false })),
+        )
+        .map(drop)
+    }
+
     pub fn delete_block(&self, block: &str) -> Result<(), String> {
         self.send("DELETE", &format!("blocks/{block}"), None)
             .map(drop)
@@ -1640,6 +1650,8 @@ pub struct NewBlock {
     pub checked: bool,
     /// A callout's emoji.
     pub icon: Option<String>,
+    /// A code block's language.
+    pub language: Option<String>,
 }
 
 impl NewBlock {
@@ -1653,6 +1665,7 @@ impl NewBlock {
             text,
             checked: false,
             icon: None,
+            language: None,
         }
     }
 
@@ -1661,6 +1674,12 @@ impl NewBlock {
         let kind = match &b.kind {
             BlockKind::Divider => "divider",
             BlockKind::TableOfContents => "table_of_contents",
+            BlockKind::Code { code, language } => {
+                return Some(NewBlock {
+                    language: Some(language.clone()),
+                    ..NewBlock::of_kind("code", Text::plain(code.clone()))
+                });
+            }
             k => k.api_name()?,
         };
         let mut new = NewBlock::of_kind(kind, text);
@@ -1740,7 +1759,7 @@ impl NewBlock {
             },
             "code" => BlockKind::Code {
                 code: self.text.to_plain(),
-                language: "plain text".into(),
+                language: self.language.clone().unwrap_or_else(|| "plain text".into()),
             },
             "divider" => BlockKind::Divider,
             "table_of_contents" => BlockKind::TableOfContents,
@@ -1752,7 +1771,10 @@ impl NewBlock {
     fn to_json(&self) -> Value {
         let mut body = match self.kind {
             "divider" | "table_of_contents" => json!({}),
-            "code" => json!({ "rich_text": self.text.to_api(), "language": "plain text" }),
+            "code" => json!({
+                "rich_text": self.text.to_api(),
+                "language": self.language.as_deref().unwrap_or("plain text"),
+            }),
             _ => json!({ "rich_text": self.text.to_api() }),
         };
         if self.kind == "to_do" {

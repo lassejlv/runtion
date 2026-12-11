@@ -177,6 +177,7 @@ pub fn shortcut(key: &str) -> String {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     s.dark.set(dark);
+    s.view_runs.set(s.view_runs.get() + 1);
     let caret = s
         .editing
         .as_ref()

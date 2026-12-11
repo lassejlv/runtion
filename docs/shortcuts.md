@@ -23,6 +23,7 @@ On macOS use ⌘ where this says Ctrl.
 | Ctrl Shift S, Ctrl E (editing) | Strikethrough, inline code |
 | Ctrl K with text selected | Link the selection |
 | / (editing) | Block menu: type to filter, ↑ ↓ Return to pick |
+| Ctrl Z, Ctrl Shift Z (Ctrl Y) | Undo, redo |
 | Escape (editing) | Save and leave the block |
 | Right-click a block | Block menu: turn into, delete |
 | Right-click a page in the sidebar | New page inside, rename, copy link, move to trash |

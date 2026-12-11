@@ -19,6 +19,7 @@ mod editor;
 mod icons;
 mod notion;
 mod secret;
+mod undo;
 mod updater;
 mod view;
 mod worker;
@@ -240,6 +241,10 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Whether the window last drew dark, so the editor colours text for the theme on show.
     pub dark: std::cell::Cell<bool>,
+    /// Undo and redo across the page's blocks.
+    pub history: undo::History,
+    /// How many times the view has run: the steps one input records undo together.
+    pub view_runs: std::cell::Cell<u64>,
     /// A block being dragged by its handle.
     pub drag: Option<editing::BlockDrag>,
     /// The link being typed for the selection in the block being edited.
@@ -319,6 +324,8 @@ impl App {
             editing: None,
             dark: std::cell::Cell::new(true),
             standin: None,
+            history: undo::History::default(),
+            view_runs: std::cell::Cell::new(0),
             drag: None,
             link_draft: None,
             colors_open: false,
@@ -485,6 +492,7 @@ impl App {
         self.commit_edit();
         self.commit_title();
         self.prop_edit = None;
+        self.history.clear();
         if record {
             if let Some(cur) = self.current.take() {
                 self.back.push(cur);
@@ -885,12 +893,20 @@ impl App {
         else {
             return;
         };
-        if let BlockKind::Todo { checked: c, .. } = &mut b.kind {
-            *c = checked;
+        let BlockKind::Todo { checked: c, .. } = &mut b.kind else {
+            return;
+        };
+        if *c == checked {
+            return;
         }
+        *c = checked;
         self.send(Job::Check {
             block: block.to_owned(),
             checked,
+        });
+        self.record(undo::Step::Check {
+            id: block.to_owned(),
+            checked: !checked,
         });
     }
 
@@ -926,8 +942,9 @@ impl App {
             page,
             new,
             at: after.map_or(notion::Place::End, notion::Place::After),
-            temp,
+            temp: temp.clone(),
         });
+        self.record(undo::Step::Trash { id: temp });
     }
 
     pub fn cancel_draft(&mut self) {
@@ -937,12 +954,16 @@ impl App {
 
     pub fn delete_block(&mut self, block: &str) {
         self.menu = None;
+        let back = self.restore_step(block);
         if let Some(blocks) = self.current_blocks_mut() {
             remove_block(blocks, block);
         }
         self.send(Job::Delete {
             block: block.to_owned(),
         });
+        if let Some(back) = back {
+            self.record(back);
+        }
     }
 
     /// Makes an "Untitled" page inside the current page (or a row in the current database) and
@@ -1606,6 +1627,7 @@ impl App {
                 }
             }
             Done::Placed { page, temp, block } => {
+                self.history.placed(&temp, &block.id);
                 if let Some(blocks) = self.docs.get_mut(&page).and_then(Doc::blocks_mut)
                     && let Some(b) = notion::find_block_mut(blocks, &temp)
                 {
@@ -1893,7 +1915,12 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.reload();
         return true;
     }
-    false
+    match editing::undo_key(ev) {
+        Some(true) => s.redo(),
+        Some(false) => s.undo(),
+        None => return false,
+    }
+    true
 }
 
 /// Up and Down move through the search results before the search field takes them as caret moves.

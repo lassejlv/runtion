@@ -570,6 +570,100 @@ fn dragging_the_handle_moves_the_block() {
     assert!(!order.contains(&"h-t3".to_owned()));
 }
 
+fn undo_key(rt: &mut Runtime<App>, redo: bool) {
+    rt.key(KeyEvent {
+        key: Key::Command('z'),
+        mods: Mods {
+            cmd: true,
+            ctrl: !cfg!(target_os = "macos"),
+            shift: redo,
+            ..Mods::default()
+        },
+    });
+    settle(rt);
+}
+
+#[test]
+fn undo_puts_text_back_and_redo_writes_it_again() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::End, false);
+    rt.paste(" today");
+    settle(&mut rt);
+    press(&mut rt, Key::Escape, false);
+    let edited = "Reply to the thread about the Linux build today";
+    assert_eq!(home_text(&rt, "h-t3").to_plain(), edited);
+    undo_key(&mut rt, false);
+    assert_eq!(
+        home_text(&rt, "h-t3").to_plain(),
+        "Reply to the thread about the Linux build"
+    );
+    undo_key(&mut rt, true);
+    assert_eq!(home_text(&rt, "h-t3").to_plain(), edited);
+}
+
+#[test]
+fn undo_joins_a_split_block_back() {
+    let mut rt = runtime();
+    let before = home_top(&rt);
+    tap(&mut rt, "b-h-b1/text");
+    press(&mut rt, Key::End, false);
+    for _ in 0.." and code".len() {
+        press(&mut rt, Key::Left, false);
+    }
+    press(&mut rt, Key::Enter, false);
+    assert_ne!(home_top(&rt), before);
+    undo_key(&mut rt, false);
+    assert_eq!(home_top(&rt), before, "the new block is gone");
+    assert_eq!(
+        home_text(&rt, "h-b1").to_plain(),
+        "Read pages, databases, toggles, callouts, tables and code"
+    );
+}
+
+/// What each top-level block on the home page shows, top to bottom.
+fn home_texts(rt: &Runtime<App>) -> Vec<String> {
+    home_blocks(rt)
+        .iter()
+        .map(|b| match b.kind.text() {
+            Some(t) => t.to_plain(),
+            None => format!("{:?}", b.kind).chars().take(12).collect(),
+        })
+        .collect()
+}
+
+#[test]
+fn undo_brings_back_a_deleted_or_moved_block_in_its_place() {
+    let mut rt = runtime();
+    let before = home_texts(&rt);
+    rt.update(|s, _| s.delete_block("h-t2"));
+    settle(&mut rt);
+    assert!(!home_top(&rt).contains(&"h-t2".to_owned()));
+    undo_key(&mut rt, false);
+    assert_eq!(home_texts(&rt), before, "written again where it was");
+    let back = home_top(&rt)[4].clone();
+    assert!(matches!(
+        home_block(&rt, &back).kind,
+        BlockKind::Todo { checked: false, .. }
+    ));
+
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::Tab, false);
+    assert_ne!(home_texts(&rt), before);
+    undo_key(&mut rt, false);
+    assert_eq!(home_texts(&rt), before);
+    assert!(home_block(&rt, &back).children.is_empty());
+}
+
+#[test]
+fn undo_unticks_a_todo() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t2/check");
+    assert!(todo_checked(&rt, "h-t2"));
+    undo_key(&mut rt, false);
+    assert!(!todo_checked(&rt, "h-t2"));
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
@@ -1001,6 +1095,23 @@ fn live_writes_round_trip() {
         eprintln!("blocks: {kinds:?}, title: {}", doc.title);
         assert_eq!(doc.title, "Runtion write test, renamed");
         assert_eq!(kinds, ["heading_1", "quote", "to_do"]);
+        c.restore_block(&mid.id)?;
+        let doc = c.open(&page.id, Kind::Page)?;
+        let notion::Body::Page { blocks, .. } = &doc.body else {
+            return Err("not a page".into());
+        };
+        let ids: Vec<&str> = blocks.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                h.id.as_str(),
+                quote.id.as_str(),
+                todo.id.as_str(),
+                mid.id.as_str()
+            ],
+            "Notion brings a block out of the trash at the end, which is why undo writes it again"
+        );
+        c.delete_block(&mid.id)?;
 
         for kind in ["divider", "table_of_contents"] {
             c.append(

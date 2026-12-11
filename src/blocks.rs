@@ -21,6 +21,9 @@ use crate::{editor, icons};
 
 const HANDLE_W: f32 = 48.0;
 
+/// Pages with more top-level blocks than this lay out only those near the viewport.
+const LONG_PAGE: usize = 150;
+
 pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     let k = &look.k;
     let Body::Page { props, blocks } = &d.body else {
@@ -80,6 +83,10 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         if s.draft_after.as_deref() == Some(b.id.as_str()) && !s.locked() {
             list = list.child(draft(s, look, false));
         }
+    }
+    // Long pages lay out only the blocks near the viewport; the rest keep a measured height.
+    if blocks.len() > LONG_PAGE {
+        list = list.growth(rune::GrowthSpec::default()).virtualize(32.0);
     }
     c = c.child(list);
     if s.draft_after.is_none() && !s.locked() {

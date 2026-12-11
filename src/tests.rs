@@ -1765,6 +1765,83 @@ fn writes_wait_offline_and_land_in_order_when_notion_is_back() {
     );
 }
 
+/// How long a long page takes to draw: `cargo test --release long_page_frames -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn long_page_frames() {
+    let mut rt = runtime();
+    let blocks: Vec<notion::Block> = (0..1500)
+        .map(|i| {
+            let kind = match i % 10 {
+                0 => BlockKind::Heading {
+                    level: 2,
+                    text: notion::Text::plain(format!("Section {i}")),
+                    toggle: false,
+                },
+                1..=3 => BlockKind::Bulleted(notion::Text::plain(format!("Point {i} about the thing"))),
+                _ => BlockKind::Paragraph(notion::Text::plain(format!(
+                    "Paragraph {i}: a line of ordinary prose long enough to wrap once or twice in the reading column, as notes do."
+                ))),
+            };
+            notion::Block::new(format!("p{i}"), kind)
+        })
+        .collect();
+    if let Some(d) = rt.state.docs.get_mut("home") {
+        d.body = notion::Body::Page {
+            props: Vec::new(),
+            blocks,
+        };
+    }
+    for label in ["first", "again", "scrolled"] {
+        if label == "scrolled" {
+            rt.wheel(600.0, 400.0, 3000.0);
+        }
+        rt.invalidate();
+        let t = std::time::Instant::now();
+        rt.frame(1.0 / 60.0);
+        eprintln!("{label}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let t = std::time::Instant::now();
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    eprintln!("idle frame: {:.2} ms", t.elapsed().as_secs_f64() * 100.0);
+}
+
+#[test]
+fn long_pages_lay_out_only_what_is_near() {
+    let mut rt = runtime();
+    let blocks: Vec<notion::Block> = (0..400)
+        .map(|i| {
+            notion::Block::new(
+                format!("p{i}"),
+                BlockKind::Paragraph(notion::Text::plain(format!("Line {i}"))),
+            )
+        })
+        .collect();
+    if let Some(d) = rt.state.docs.get_mut("home") {
+        d.body = notion::Body::Page {
+            props: Vec::new(),
+            blocks,
+        };
+    }
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(rt.find("b-p0").is_some());
+    assert!(
+        rt.find("b-p399").is_none(),
+        "the end isn't laid out up here"
+    );
+    for _ in 0..60 {
+        rt.wheel(600.0, 400.0, -2000.0);
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(rt.find("b-p399").is_some(), "scrolled to, it is");
+    tap(&mut rt, "b-p399/text");
+    assert_eq!(editing(&rt), Some("p399"), "and takes the caret");
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();

@@ -1713,6 +1713,59 @@ fn settings_change_the_theme_and_new_pages() {
 }
 
 #[test]
+fn writes_wait_offline_and_land_in_order_when_notion_is_back() {
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    // A port nobody listens on yet: Notion is "away".
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .expect("a free port");
+    let w = worker::Worker::at(&format!("http://127.0.0.1:{port}/v1"), Arc::new(|| {}));
+    for (block, checked) in [("a", true), ("b", false)] {
+        w.send(Job::Check {
+            block: block.into(),
+            checked,
+        });
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(
+        w.waiting(),
+        Some(2),
+        "both wait, the first holding the line"
+    );
+    // Notion comes back.
+    let server = std::net::TcpListener::bind(("127.0.0.1", port)).expect("the port again");
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for stream in server.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            if let Some(line) = req.lines().next() {
+                log.lock().expect("log").push(line.to_owned());
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            );
+        }
+    });
+    let start = std::time::Instant::now();
+    while !w.idle() && start.elapsed() < std::time::Duration::from_secs(15) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(w.idle(), "both landed");
+    assert_eq!(w.waiting(), None);
+    let seen = seen.lock().expect("log").clone();
+    assert_eq!(
+        seen,
+        ["PATCH /v1/blocks/a HTTP/1.1", "PATCH /v1/blocks/b HTTP/1.1"]
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");

@@ -1160,6 +1160,8 @@ pub struct Client {
     /// The ids comments written through this integration carry: its own, and its owner's
     /// (Notion credits an integration's comments to the person who connected it). Read once.
     bot: std::sync::OnceLock<Vec<String>>,
+    /// Where Notion's API is.
+    api: String,
 }
 
 impl Client {
@@ -1168,6 +1170,16 @@ impl Client {
             agent: agent(30),
             token,
             bot: std::sync::OnceLock::new(),
+            api: API.to_owned(),
+        }
+    }
+
+    /// A client for a stand-in of Notion's API at `api`, to try what happens when it's away.
+    #[cfg(test)]
+    pub fn at(api: &str) -> Client {
+        Client {
+            api: api.to_owned(),
+            ..Client::new("test".into())
         }
     }
 
@@ -1184,7 +1196,7 @@ impl Client {
     }
 
     fn send(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
-        let url = format!("{API}/{path}");
+        let url = format!("{}/{path}", self.api);
         let auth = format!("Bearer {}", self.token);
         let mut tries = 0;
         loop {
@@ -1216,9 +1228,9 @@ impl Client {
                     .send_json(b.clone().unwrap_or_else(|| json!({}))),
             };
             let mut res = res.map_err(|e| match e {
-                ureq::Error::Timeout(_) => "Notion took too long to answer.".to_owned(),
+                ureq::Error::Timeout(_) => SLOW.to_owned(),
                 ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
-                    "Couldn't reach Notion. Check your connection.".to_owned()
+                    UNREACHABLE.to_owned()
                 }
                 e => e.to_string(),
             })?;
@@ -1228,6 +1240,9 @@ impl Client {
                 continue;
             }
             let v: Value = res.body_mut().read_json().map_err(|e| e.to_string())?;
+            if status >= 500 {
+                return Err(format!("{TROUBLE} ({status})."));
+            }
             if status >= 400 {
                 return Err(match status {
                     401 => "Notion didn't accept that token. Copy the secret again from the integration's page.".to_owned(),
@@ -1699,7 +1714,7 @@ impl Client {
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
         let mut res = self
             .agent
-            .post(&format!("{API}/file_uploads/{id}/send"))
+            .post(&format!("{}/file_uploads/{id}/send", self.api))
             .header("Authorization", &format!("Bearer {}", self.token))
             .header("Notion-Version", VERSION)
             .header(
@@ -2187,6 +2202,16 @@ impl NewBlock {
         }
         json!({ "object": "block", "type": self.kind, self.kind: body })
     }
+}
+
+const UNREACHABLE: &str = "Couldn't reach Notion. Check your connection.";
+const SLOW: &str = "Notion took too long to answer.";
+const TROUBLE: &str = "Notion is having trouble";
+
+/// Whether error `e` passes on its own: no connection, a timeout, or Notion's servers failing,
+/// rather than Notion refusing the change.
+pub fn is_transient(e: &str) -> bool {
+    e == UNREACHABLE || e == SLOW || e.starts_with(TROUBLE)
 }
 
 /// A property ID as views name it: data sources give the same IDs percent-encoded.

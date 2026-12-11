@@ -456,6 +456,19 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     .build(k)
                     .key("connect-row"),
             );
+    } else if let Some(n) = s.waiting_writes() {
+        footer = footer.child(
+            text(if n == 1 {
+                "Offline. 1 change saves when Notion is back.".to_owned()
+            } else {
+                format!("Offline. {n} changes save when Notion is back.")
+            })
+            .key("offline-note")
+            .font(k.ty.small)
+            .color(look.faint())
+            .wrap()
+            .px(10.0),
+        );
     } else if s.offline {
         footer = footer.child(
             text("Offline. Showing the saved copy.")

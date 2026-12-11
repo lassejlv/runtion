@@ -593,6 +593,11 @@ impl App {
             .filter(|t| !t.is_empty())
     }
 
+    /// Changes waiting for Notion to be reachable again, while the oldest can't get through.
+    pub fn waiting_writes(&self) -> Option<usize> {
+        self.worker.as_ref().and_then(Worker::waiting)
+    }
+
     fn send(&self, job: Job) {
         if let Some(w) = &self.worker {
             w.send(job);

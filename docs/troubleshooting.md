@@ -12,7 +12,9 @@
 
 **The comments pane asks for capabilities.** Turn on **Read comments** and **Insert comments** for the integration.
 
-**"Offline. Showing the saved copy."** Runtion couldn't reach Notion, so it shows what it saved last time. Edits made while offline fail and say so. Reload with Ctrl R once you're back online.
+**"Offline. Showing the saved copy."** Runtion couldn't reach Notion, so it shows what it saved last time. Reload with Ctrl R once you're back online.
+
+**"Offline. 3 changes save when Notion is back."** A change couldn't reach Notion (no connection, a timeout, or Notion's servers failing), so it and the ones after it wait in order and are tried again, every few seconds and then every 30. They land in the order you made them once Notion answers. They wait while Runtion is open, so keep it open until the note goes. A change Notion refuses outright (a page that's no longer shared, say) isn't retried; a note at the bottom says why.
 
 **Emoji page icons show as boxes on Linux.** Install a colour emoji font, such as `fonts-noto-color-emoji`.
 

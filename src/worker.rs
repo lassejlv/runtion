@@ -11,6 +11,7 @@ use crate::notion::{
     Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent, Place, PropValue, Text,
 };
 
+#[derive(Clone)]
 pub enum Job {
     Sync,
     Open {
@@ -171,6 +172,23 @@ pub enum Job {
     },
 }
 
+impl Done {
+    /// A write that failed only for want of a connection (or Notion's servers), worth trying again.
+    fn transient(&self) -> bool {
+        use crate::notion::is_transient;
+        match self {
+            Done::WriteFailed(e)
+            | Done::CreateFailed { error: e, .. }
+            | Done::UploadFailed { error: e, .. } => is_transient(e),
+            Done::Commented {
+                comment: Err(e), ..
+            } => is_transient(e),
+            Done::Schema { error: Some(e), .. } => is_transient(e),
+            _ => false,
+        }
+    }
+}
+
 pub enum Done {
     /// The last copy on disk, before the network answers.
     Cached {
@@ -254,6 +272,8 @@ pub struct Worker {
     writes: mpsc::Sender<Job>,
     /// Writes sent and not yet done: a page isn't reread while its changes are on the way.
     pending: Arc<std::sync::atomic::AtomicUsize>,
+    /// The write at the head of the line can't reach Notion and is being tried again.
+    stalled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Job {
@@ -433,16 +453,28 @@ impl Job {
 
 impl Worker {
     pub fn start(token: String, waker: Waker) -> Worker {
+        Worker::with(Client::new(token.clone()), token, waker)
+    }
+
+    /// A worker writing to a stand-in of Notion's API at `api`.
+    #[cfg(test)]
+    pub fn at(api: &str, waker: Waker) -> Worker {
+        Worker::with(Client::at(api), "test".into(), waker)
+    }
+
+    fn with(client: Client, token: String, waker: Waker) -> Worker {
         let (writes, rx) = mpsc::channel::<Job>();
         let w = Worker {
-            client: Arc::new(Client::new(token.clone())),
+            client: Arc::new(client),
             token: token.into(),
             done: Arc::default(),
             waker,
             writes,
             pending: Arc::default(),
+            stalled: Arc::default(),
         };
         let pending = Arc::clone(&w.pending);
+        let stalled = Arc::clone(&w.stalled);
         let (client, token, done, waker) = (
             Arc::clone(&w.client),
             Arc::clone(&w.token),
@@ -459,7 +491,23 @@ impl Worker {
                         Job::Append { page, .. } | Job::Replace { page, .. } => Some(page.clone()),
                         _ => None,
                     };
-                    let answer = run(&client, &token, job);
+                    // A write that can't reach Notion waits and goes again, holding the line,
+                    // so the changes after it land after it once Notion is back.
+                    let mut wait = 2;
+                    let answer = loop {
+                        let answer = run(&client, &token, job.clone());
+                        if !answer.as_ref().is_some_and(Done::transient) {
+                            break answer;
+                        }
+                        if !stalled.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                            waker();
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(wait));
+                        wait = (wait * 2).min(30);
+                    };
+                    if stalled.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        waker();
+                    }
                     if let Some(d) = &answer {
                         match d {
                             Done::Placed { temp, block, .. } => {
@@ -487,6 +535,14 @@ impl Worker {
                 }
             });
         w
+    }
+
+    /// How many changes are waiting for Notion to be reachable again, when the oldest can't
+    /// get through.
+    pub fn waiting(&self) -> Option<usize> {
+        self.stalled
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .then(|| self.pending.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// Whether every write sent so far has reached Notion.

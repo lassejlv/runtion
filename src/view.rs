@@ -53,10 +53,14 @@ pub const TURN_INTO: [(&str, &str); 10] = [
 ];
 
 /// Type and colour for one theme, shared by everything drawn.
+#[derive(Clone)]
 pub struct Look {
     pub k: Kit,
     pub ink: Color,
     pub dark: bool,
+    /// The page's font and how much its text is scaled (small text reads at 14/16).
+    pub family: rune::tok::Family,
+    pub scale: f32,
 }
 
 impl Look {
@@ -83,11 +87,28 @@ impl Look {
     }
     pub fn style(&self, size: f32, line: f32, weight: f32) -> TextStyle {
         TextStyle {
-            size,
-            line_height: line,
+            size: size * self.scale,
+            line_height: line * self.scale,
             weight,
+            family: self.family,
             ..self.k.ty.body
         }
+    }
+
+    /// This look with a page's own font and text size.
+    pub fn for_page(&self, page: crate::style::PageLook) -> Look {
+        let mut look = self.clone();
+        look.family = match page.font {
+            crate::style::Font::Default => self.k.ty.body.family,
+            crate::style::Font::Serif => rune::tok::Family::Named(
+                "Charter, Iowan Old Style, Georgia, Cambria, Noto Serif, DejaVu Serif, serif",
+            ),
+            crate::style::Font::Mono => rune::tok::Family::SystemMono,
+        };
+        if page.small {
+            look.scale = 14.0 / 16.0;
+        }
+        look
     }
     pub fn body(&self) -> TextStyle {
         self.style(15.0, 24.0, 400.0)
@@ -217,6 +238,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let look = Look {
         ink: if dark { Color::WHITE } else { Color::BLACK },
         dark,
+        family: k.ty.body.family,
+        scale: 1.0,
         k,
     };
     let k = &look.k;
@@ -885,6 +908,45 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
                 .icon(&icons::ARROW_MOVE)
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| s.open_move(&id, tx))
         }))
+        .separator()
+        .item_if((kind == Kind::Page).then(|| {
+            MenuItem::new("Default font")
+                .key("page-font-default")
+                .checked(s.current_look().font == crate::style::Font::Default)
+                .on_select(|s: &mut App| s.restyle(|l| l.font = crate::style::Font::Default))
+        }))
+        .item_if((kind == Kind::Page).then(|| {
+            MenuItem::new("Serif")
+                .key("page-font-serif")
+                .checked(s.current_look().font == crate::style::Font::Serif)
+                .on_select(|s: &mut App| s.restyle(|l| l.font = crate::style::Font::Serif))
+        }))
+        .item_if((kind == Kind::Page).then(|| {
+            MenuItem::new("Mono")
+                .key("page-font-mono")
+                .checked(s.current_look().font == crate::style::Font::Mono)
+                .on_select(|s: &mut App| s.restyle(|l| l.font = crate::style::Font::Mono))
+        }))
+        .item_if((kind == Kind::Page).then(|| {
+            MenuItem::new("Small text")
+                .key("page-small")
+                .checked(s.current_look().small)
+                .on_select(|s: &mut App| s.restyle(|l| l.small = !l.small))
+        }))
+        .item_if((kind == Kind::Page).then(|| {
+            MenuItem::new("Full width")
+                .key("page-wide")
+                .checked(s.current_look().wide)
+                .on_select(|s: &mut App| s.restyle(|l| l.wide = !l.wide))
+        }))
+        .item_if((kind == Kind::Page).then(|| {
+            MenuItem::new("Lock page")
+                .key("page-lock")
+                .description("Stops edits here, on this computer")
+                .checked(s.current_look().locked)
+                .on_select(|s: &mut App| s.restyle(|l| l.locked = !l.locked))
+        }))
+        .separator()
         .item({
             let id = cur.clone();
             MenuItem::new(if s.is_favorite(&cur) {
@@ -1090,7 +1152,9 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     let doc = s.current.as_deref().and_then(|c| s.docs.get(c));
     let body = match (doc, &s.load, &s.sync) {
         (Some(d), _, _) => match &d.body {
-            Body::Page { .. } => crate::blocks::page(s, d, look, layer),
+            Body::Page { .. } => {
+                crate::blocks::page(s, d, &look.for_page(s.page_look(&d.id)), layer)
+            }
             Body::Database { .. } => crate::database::database(s, d, look, layer),
         },
         (None, Load::Failed(e), _) => problem(e, look),
@@ -1189,6 +1253,11 @@ pub fn reading_column(inner: El) -> El {
 }
 
 pub fn reading_column_with(band: Option<El>, inner: El) -> El {
+    reading_column_wide(band, inner, false)
+}
+
+/// The page column: Notion's reading width, or the whole panel for a full-width page.
+pub fn reading_column_wide(band: Option<El>, inner: El, wide: bool) -> El {
     col()
         .key("doc-scroll")
         .w_full()
@@ -1199,7 +1268,11 @@ pub fn reading_column_with(band: Option<El>, inner: El) -> El {
         .child(
             inner
                 .w_full()
-                .max_w(READING_W + 2.0 * GUTTER)
+                .max_w(if wide {
+                    f32::INFINITY
+                } else {
+                    READING_W + 2.0 * GUTTER
+                })
                 .px(GUTTER)
                 .pt(40.0)
                 .pb(160.0),

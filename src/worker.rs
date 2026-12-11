@@ -48,6 +48,12 @@ pub enum Job {
     Delete {
         block: String,
     },
+    /// Sets a page's cover to an image at `url`, or takes it off.
+    SetCover {
+        id: String,
+        kind: Kind,
+        url: Option<String>,
+    },
     /// Moves a page into another page.
     MovePage {
         id: String,
@@ -194,6 +200,7 @@ impl Job {
                 | Job::RestoreBlock { .. }
                 | Job::UploadImage { .. }
                 | Job::MovePage { .. }
+                | Job::SetCover { .. }
                 | Job::CreatePage { .. }
                 | Job::Rename { .. }
                 | Job::Trash { .. }
@@ -254,6 +261,11 @@ impl Job {
             },
             Job::Delete { block } => Job::Delete { block: r(block) },
             Job::RestoreBlock { id } => Job::RestoreBlock { id: r(id) },
+            Job::SetCover { id, kind, url } => Job::SetCover {
+                id: r(id),
+                kind,
+                url,
+            },
             Job::MovePage { id, to } => Job::MovePage {
                 id: r(id),
                 to: r(to),
@@ -504,6 +516,10 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         Job::Delete { block } => client.delete_block(&block).err().and_then(failed),
         Job::RestoreBlock { id } => client.restore_block(&id).err().and_then(failed),
         Job::MovePage { id, to } => client.move_page(&id, &to).err().and_then(failed),
+        Job::SetCover { id, kind, url } => client
+            .set_cover(&id, kind, url.as_deref())
+            .err()
+            .and_then(failed),
         Job::UploadImage {
             page,
             parent,

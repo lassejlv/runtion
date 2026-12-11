@@ -20,6 +20,7 @@ mod icons;
 mod notion;
 mod paste;
 mod secret;
+mod style;
 mod tabs;
 mod undo;
 mod updater;
@@ -124,6 +125,8 @@ pub enum MenuAt {
     Prop(String),
     /// The emoji picker for the page's icon.
     Icon,
+    /// The cover gallery.
+    Cover,
     /// A comment's Edit and Delete menu.
     Comment(String),
     /// The workspace switcher at the top of the sidebar.
@@ -259,6 +262,8 @@ pub struct App {
     pub hover_nav: Option<String>,
     /// Pages pinned to the top of the sidebar.
     pub favorites: Vec<String>,
+    /// Pages with a font, small text, full width or lock of their own.
+    pub page_looks: HashMap<String, style::PageLook>,
     /// The workspaces connected on this computer, each with its token in the vault: id and name.
     pub workspaces: Vec<(String, String)>,
     /// The one showing.
@@ -352,6 +357,7 @@ impl App {
             hover_tab: None,
             hover_nav: None,
             favorites: Vec::new(),
+            page_looks: HashMap::new(),
             workspaces: Vec::new(),
             workspace: None,
             legacy_token: None,
@@ -427,6 +433,7 @@ impl App {
             s.sidebar = PaneState::new(w).range(200.0, 420.0);
         }
         s.favorites = prefs.get("favorites").unwrap_or_default();
+        s.page_looks = prefs.get("page_looks").unwrap_or_default();
         s.workspaces = prefs.get("workspaces").unwrap_or_default();
         s.workspace = prefs.get("workspace");
         s.prefs = prefs;
@@ -1010,6 +1017,9 @@ impl App {
     }
 
     pub fn set_checked(&mut self, block: &str, checked: bool) {
+        if self.locked() {
+            return;
+        }
         let Some(b) = self
             .current_blocks_mut()
             .and_then(|bs| notion::find_block_mut(bs, block))
@@ -1202,6 +1212,9 @@ impl App {
     }
 
     pub fn start_title_edit(&mut self, tx: &mut Tx) {
+        if self.locked() {
+            return;
+        }
         let Some(doc) = self.current_doc() else {
             return;
         };
@@ -1688,7 +1701,7 @@ impl App {
     }
 
     /// Asks the worker for every image the doc shows that isn't loaded yet.
-    fn want_images(&mut self, id: &str) {
+    pub fn want_images(&mut self, id: &str) {
         let Some(doc) = self.docs.get(id) else { return };
         let mut urls: Vec<String> = doc.cover.iter().cloned().collect();
         if let Body::Page { blocks, .. } = &doc.body {
@@ -2179,6 +2192,12 @@ fn spec() -> AppSpec<App> {
         scenes: &[
             ("page", |_| {}),
             ("reading", |s| s.navigate("reading", true)),
+            ("serif", |s| {
+                s.restyle(|l| {
+                    l.font = style::Font::Serif;
+                    l.wide = true;
+                })
+            }),
             ("tabs", |s| {
                 s.open_in_new_tab("reading");
                 s.open_in_new_tab("roadmap");

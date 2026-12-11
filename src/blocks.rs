@@ -15,7 +15,7 @@ use crate::editing::{BlockRef, SLASH, editable};
 use crate::notion::{
     Atom, Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text, Tint,
 };
-use crate::view::{Look, block_menu_items, page_icon, reading_column_with};
+use crate::view::{Look, block_menu_items, page_icon, reading_column_wide};
 use crate::{App, MenuAt};
 use crate::{editor, icons};
 
@@ -73,12 +73,12 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     for (i, b) in blocks.iter().enumerate() {
         let number = numbering(blocks, i);
         list = list.child(top_level(s, b, number, i == 0, look, layer));
-        if s.draft_after.as_deref() == Some(b.id.as_str()) {
+        if s.draft_after.as_deref() == Some(b.id.as_str()) && !s.locked() {
             list = list.child(draft(s, look, false));
         }
     }
     c = c.child(list);
-    if s.draft_after.is_none() {
+    if s.draft_after.is_none() && !s.locked() {
         c = c.child(draft(s, look, blocks.is_empty()));
     }
     slash_menu(s, look, layer);
@@ -97,8 +97,8 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         }
     }
     let c = menu.min_width(200.0).build(k, layer);
-    let band = d.cover.as_ref().map(|url| cover(s, url, look));
-    reading_column_with(band, c)
+    let band = d.cover.as_ref().map(|url| cover(s, url, look, layer));
+    reading_column_wide(band, c, s.current_look().wide)
 }
 
 /// Notion's selection toolbar, above the caret while text in a block is selected: bold,
@@ -317,14 +317,103 @@ fn numbering(blocks: &[Block], i: usize) -> usize {
         .count()
 }
 
-fn cover(s: &App, url: &str, look: &Look) -> El {
+fn cover(s: &App, url: &str, look: &Look, layer: &mut Vec<El>) -> El {
     let band = el().key("cover").w_full().h(200.0).mb(-12.0);
-    match s.images.get(url) {
+    let band = match s.images.get(url) {
         Some(Ok(img)) if img.is_ready() && img.error().is_none() => {
             band.pixels_fit(img.pixels(), SurfaceFit::Fill)
         }
         _ => band.fill(look.wash()),
+    };
+    if s.locked() {
+        return band;
     }
+    let open = s.menu == Some(MenuAt::Cover);
+    let trigger = row()
+        .key("change-cover")
+        .h(26.0)
+        .px(10.0)
+        .radius(6.0)
+        .center_y()
+        .fill(look.k.c.bg_base.alpha(0.86))
+        .hover(look.k.c.bg_base)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label("Change cover")
+        .child(
+            text("Change cover")
+                .font(look.style(12.0, 16.0, 500.0))
+                .color(look.text()),
+        )
+        .on_press(move |s: &mut App| {
+            s.menu = if open { None } else { Some(MenuAt::Cover) };
+            if !open {
+                s.want_gallery();
+            }
+        });
+    let picker = Popover::new("cover-picker")
+        .label("Cover")
+        .trigger(trigger)
+        .open(open)
+        .placement(Placement::BottomEnd)
+        .padding(8.0)
+        .child(cover_gallery(s, look))
+        .on_close(|s: &mut App| s.menu = None)
+        .build(&look.k, layer);
+    band.child(
+        row()
+            .pin(None, None, Some(GALLERY_INSET), Some(GALLERY_INSET + 12.0))
+            .group_opacity(if open { 1.0 } else { 0.0 }, 1.0)
+            .child(picker),
+    )
+    .hover_group()
+}
+
+const GALLERY_INSET: f32 = 16.0;
+
+/// Notion's cover gallery, as tiles to pick from, and a way to take the cover off.
+fn cover_gallery(s: &App, look: &Look) -> El {
+    let mut grid = col().key("cover-gallery").gap(6.0);
+    for chunk in crate::style::COVERS.chunks(4) {
+        let mut line = row().gap(6.0);
+        for name in chunk {
+            let url = crate::style::cover_url(name);
+            let tile = el().size(84.0, 52.0).radius(6.0);
+            let tile = match s.images.get(&url) {
+                Some(Ok(img)) if img.is_ready() && img.error().is_none() => {
+                    tile.pixels_fit(img.pixels(), SurfaceFit::Fill)
+                }
+                _ => tile.fill(look.wash()),
+            };
+            line = line.child(
+                tile.key(format!("cover-{name}"))
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label(format!("Cover {name}"))
+                    .on_press(move |s: &mut App| s.set_cover(Some(url.clone()))),
+            );
+        }
+        grid = grid.child(line);
+    }
+    col().gap(8.0).child(grid).child(
+        row()
+            .key("remove-cover")
+            .w_full()
+            .h(30.0)
+            .px(8.0)
+            .radius(8.0)
+            .center_y()
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Remove cover")
+            .child(
+                text("Remove cover")
+                    .font(look.style(13.0, 18.0, 400.0))
+                    .color(look.muted()),
+            )
+            .on_press(|s: &mut App| s.set_cover(None)),
+    )
 }
 
 /// A value from a property or a database cell: a coloured pill, a tick, or plain text.
@@ -461,7 +550,39 @@ fn header(s: &App, d: &Doc, kind: Kind, look: &Look, layer: &mut Vec<El>) -> El 
         .child(picker)
         .on_close(|s: &mut App| s.menu = None)
         .build(k, layer);
-    h = h.child(row().child(icon_el));
+    let locked = s.locked();
+    let add_cover = (d.cover.is_none() && !locked && kind == Kind::Page).then(|| {
+        row()
+            .key("add-cover")
+            .h(26.0)
+            .px(6.0)
+            .gap(6.0)
+            .radius(8.0)
+            .center_y()
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Add cover")
+            .child(
+                text("Add cover")
+                    .font(look.style(13.0, 18.0, 400.0))
+                    .color(look.faint()),
+            )
+            .on_press(|s: &mut App| s.add_cover())
+    });
+    let icon_el = if locked {
+        page_icon(&d.icon, kind, 44.0, look)
+    } else {
+        icon_el
+    };
+    let shows_icon = !(locked && d.icon == PageIcon::None);
+    h = h.child(
+        row()
+            .gap(4.0)
+            .center_y()
+            .children(shows_icon.then_some(icon_el))
+            .children(add_cover),
+    );
     let style = look.style(32.0, 40.0, 500.0);
     if let Some(edit) = &s.title_edit {
         return h.child(
@@ -484,16 +605,19 @@ fn header(s: &App, d: &Doc, kind: Kind, look: &Look, layer: &mut Vec<El>) -> El 
     } else {
         d.title.as_str()
     };
-    h.child(
-        text(title.to_owned())
-            .key("doc-title")
-            .font(style)
-            .color(look.fg(if untitled { 0.3 } else { 1.0 }))
-            .wrap()
-            .role("heading")
+    let title = text(title.to_owned())
+        .key("doc-title")
+        .font(style)
+        .color(look.fg(if untitled { 0.3 } else { 1.0 }))
+        .wrap()
+        .role("heading");
+    h.child(if locked {
+        title.selectable(true)
+    } else {
+        title
             .cursor(Cursor::Text)
-            .on_press(|s: &mut App, tx: &mut Tx| s.start_title_edit(tx)),
-    )
+            .on_press(|s: &mut App, tx: &mut Tx| s.start_title_edit(tx))
+    })
 }
 
 /// A row page's property value, changeable in place when Notion allows it: a tick, a menu of
@@ -708,7 +832,7 @@ fn top_level(
             .label(label.to_owned())
             .child(icon(glyph, 16.0).color(look.faint()))
     };
-    let handle = if hovered || open || dragging {
+    let handle = if (hovered || open || dragging) && !s.locked() {
         let (aid, gid) = (id.clone(), id.clone());
         let add = gutter_btn("add", &icons::PLUS, "Add a block below")
             .cursor(Cursor::Pointer)
@@ -883,7 +1007,7 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
 /// can't write back).
 fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
     let editing = s.editing.as_ref().filter(|e| e.block == b.id);
-    if editing.is_none() && !editable(b) {
+    if editing.is_none() && (!editable(b) || s.locked()) {
         return rich_text(t, style, color, look)
             .key("text")
             .w_full()

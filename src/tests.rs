@@ -820,6 +820,52 @@ fn the_workspace_row_opens_a_switcher_that_adds_one() {
 }
 
 #[test]
+fn a_locked_page_takes_no_edits() {
+    let mut rt = runtime();
+    tap(&mut rt, "more");
+    tap(&mut rt, "page-lock");
+    assert!(rt.state.locked());
+    tap(&mut rt, "b-h-t3/text");
+    assert!(rt.state.editing.is_none(), "text stays put");
+    assert!(rt.find("draft").is_none(), "no new line");
+    tap(&mut rt, "b-h-t2/check");
+    assert!(!todo_checked(&rt, "h-t2"), "boxes stay as they are");
+}
+
+#[test]
+fn full_width_widens_the_page_and_small_text_shrinks_it() {
+    let mut rt = runtime();
+    let width = |rt: &Runtime<App>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("doc-home"))
+            .map(|e| e.rect[2])
+            .expect("the page")
+    };
+    let before = width(&rt);
+    tap(&mut rt, "more");
+    tap(&mut rt, "page-wide");
+    assert!(width(&rt) > before + 50.0, "{} vs {before}", width(&rt));
+    tap(&mut rt, "more");
+    tap(&mut rt, "page-small");
+    assert!(rt.state.current_look().small && rt.state.current_look().wide);
+}
+
+#[test]
+fn add_cover_picks_one_from_the_gallery() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-recipes");
+    tap(&mut rt, "add-cover");
+    let cover = rt
+        .state
+        .docs
+        .get("recipes")
+        .and_then(|d| d.cover.clone())
+        .expect("a cover");
+    assert!(cover.starts_with("https://www.notion.so/images/page-cover/"));
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1244,6 +1290,8 @@ fn live_writes_round_trip() {
         )?;
         c.delete_block(&mid.id)?;
         c.set_title(&page.id, Kind::Page, "title", "Runtion write test, renamed")?;
+        let gallery = crate::style::cover_url("gradients_2.png");
+        c.set_cover(&page.id, Kind::Page, Some(&gallery))?;
         let doc = c.open(&page.id, Kind::Page)?;
         let notion::Body::Page { blocks, .. } = &doc.body else {
             return Err("not a page".into());
@@ -1251,6 +1299,11 @@ fn live_writes_round_trip() {
         let kinds: Vec<&str> = blocks.iter().filter_map(|b| b.kind.api_name()).collect();
         eprintln!("blocks: {kinds:?}, title: {}", doc.title);
         assert_eq!(doc.title, "Runtion write test, renamed");
+        assert_eq!(
+            doc.cover.as_deref(),
+            Some(gallery.as_str()),
+            "the cover sticks"
+        );
         assert_eq!(kinds, ["heading_1", "quote", "to_do"]);
         c.restore_block(&mid.id)?;
         let doc = c.open(&page.id, Kind::Page)?;

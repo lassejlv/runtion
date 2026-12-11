@@ -1572,6 +1572,15 @@ impl Client {
     }
 
     pub fn remove_cover(&self, id: &str, kind: Kind) -> Result<(), String> {
+        self.set_cover(id, kind, None)
+    }
+
+    /// Puts an image from `url` across the top of a page or database, or takes it off.
+    pub fn set_cover(&self, id: &str, kind: Kind, url: Option<&str>) -> Result<(), String> {
+        let cover = url.map_or(
+            Value::Null,
+            |u| json!({ "type": "external", "external": { "url": u } }),
+        );
         self.send(
             "PATCH",
             &format!(
@@ -1582,7 +1591,7 @@ impl Client {
                     "pages"
                 }
             ),
-            Some(json!({ "cover": null })),
+            Some(json!({ "cover": cover })),
         )
         .map(drop)
     }

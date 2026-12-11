@@ -236,6 +236,9 @@ impl App {
         if self.editing.as_ref().is_some_and(|e| e.block == block) {
             return true;
         }
+        if self.locked() {
+            return false;
+        }
         self.commit_edit();
         self.commit_title();
         self.menu = None;

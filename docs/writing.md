@@ -66,4 +66,6 @@ Hover a block and use the **⋯** handle on its left, or right-click it:
 
 ## Comments
 
-The speech-bubble button in the toolbar (Ctrl Shift M, ⌘⇧M on macOS) opens the page's comments beside it. Type at the bottom and press Return to add one.
+The speech-bubble button in the toolbar (Ctrl Shift M, ⌘⇧M on macOS) opens the page's comments beside it, each with who wrote it and when. Type at the bottom and press Return to add one.
+
+Hover a comment you wrote and use its **⋯** menu to **Edit** it (Return saves, Escape cancels) or **Delete** it. Notion's API only lets an integration change comments written through it. The menu shows on comments credited to you, and if Notion refuses one you wrote in Notion itself, a line at the bottom of the page says so.

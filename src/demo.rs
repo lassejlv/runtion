@@ -312,11 +312,15 @@ pub fn comments() -> Vec<Comment> {
                 "Can we ship the Linux build first? Most of the replies asked for it.",
             ),
             when: "Dec 9, 2026".into(),
+            mine: false,
+            author: "Maja".into(),
         },
         Comment {
             id: "c2".into(),
             text: Text::plain("Yes. Windows and macOS follow on Friday."),
             when: "Dec 10, 2026".into(),
+            mine: true,
+            author: "Lasse".into(),
         },
     ]
 }

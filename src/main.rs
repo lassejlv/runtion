@@ -114,6 +114,8 @@ pub enum MenuAt {
     Prop(String),
     /// The emoji picker for the page's icon.
     Icon,
+    /// A comment's Edit and Delete menu.
+    Comment(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -254,6 +256,9 @@ pub struct App {
     pub prop_edit: Option<(String, TextEdit)>,
     pub comments: HashMap<String, Comments>,
     pub comment_draft: TextEdit,
+    /// A comment being edited, and its text.
+    pub comment_edit: Option<(String, TextEdit)>,
+    pub hover_comment: Option<String>,
     pub db: DbView,
     pub db_filter: TextEdit,
     pub images: HashMap<String, Result<Image, String>>,
@@ -313,6 +318,8 @@ impl App {
             prop_edit: None,
             comments: HashMap::new(),
             comment_draft: TextEdit::new(""),
+            comment_edit: None,
+            hover_comment: None,
             db: DbView::default(),
             db_filter: TextEdit::new(""),
             images: HashMap::new(),
@@ -788,6 +795,8 @@ impl App {
             id: temp.clone(),
             text: notion::Text::plain(text.clone()),
             when: "Now".into(),
+            mine: true,
+            author: self.first_name.clone().unwrap_or_default(),
         };
         match self
             .comments
@@ -802,6 +811,56 @@ impl App {
             self.send(Job::AddComment { page, text, temp });
         }
         let _ = now;
+    }
+
+    fn comment_mut(&mut self, id: &str) -> Option<&mut Comment> {
+        let page = self.current.clone()?;
+        match self.comments.get_mut(&page)? {
+            Comments::Ready(list) => list.iter_mut().find(|c| c.id == id),
+            _ => None,
+        }
+    }
+
+    pub fn edit_comment(&mut self, id: &str) {
+        self.menu = None;
+        let dark = self.dark.get();
+        let Some(c) = self.comment_mut(id) else {
+            return;
+        };
+        let mut edit = editor::to_edit(&c.text, dark);
+        edit.focused = true;
+        self.comment_edit = Some((id.to_owned(), edit));
+    }
+
+    pub fn save_comment_edit(&mut self) {
+        let Some((id, edit)) = self.comment_edit.take() else {
+            return;
+        };
+        let text = editor::from_edit(&edit);
+        if text.is_empty() {
+            return;
+        }
+        let Some(c) = self.comment_mut(&id) else {
+            return;
+        };
+        if c.text == text {
+            return;
+        }
+        c.text = text.clone();
+        self.send(Job::EditComment { id, text });
+    }
+
+    pub fn delete_comment(&mut self, id: &str) {
+        self.menu = None;
+        if self.comment_edit.as_ref().is_some_and(|(e, _)| e == id) {
+            self.comment_edit = None;
+        }
+        if let Some(page) = self.current.clone()
+            && let Some(Comments::Ready(list)) = self.comments.get_mut(&page)
+        {
+            list.retain(|c| c.id != id);
+        }
+        self.send(Job::DeleteComment { id: id.to_owned() });
     }
 
     pub fn set_checked(&mut self, block: &str, checked: bool) {

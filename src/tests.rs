@@ -649,6 +649,48 @@ fn the_database_filters_and_sorts() {
     );
 }
 
+fn home_comments(rt: &Runtime<App>) -> Vec<notion::Comment> {
+    match rt.state.comments.get("home") {
+        Some(Comments::Ready(list)) => list.clone(),
+        _ => panic!("comments are loaded"),
+    }
+}
+
+#[test]
+fn your_own_comments_edit_and_delete_from_their_menu() {
+    let mut rt = runtime();
+    tap(&mut rt, "comments-toggle");
+    let (x, y) = rt.find("comment-c1").expect("c1");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert!(
+        rt.find("comment-actions").is_none(),
+        "someone else's comment has no menu"
+    );
+    let (x, y) = rt.find("comment-c2").expect("c2");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    tap(&mut rt, "comment-actions");
+    tap(&mut rt, "comment-edit");
+    assert!(rt.state.comment_edit.is_some());
+    press(&mut rt, Key::Command('a'), true);
+    rt.paste("Friday for all three.");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.comment_edit.is_none());
+    let c2 = home_comments(&rt)
+        .into_iter()
+        .find(|c| c.id == "c2")
+        .expect("c2");
+    assert_eq!(c2.text.to_plain(), "Friday for all three.");
+    let (x, y) = rt.find("comment-c2").expect("c2");
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    tap(&mut rt, "comment-actions");
+    tap(&mut rt, "comment-delete");
+    assert!(home_comments(&rt).iter().all(|c| c.id != "c2"));
+}
+
 #[test]
 fn comments_show_and_a_new_one_is_added() {
     let mut rt = runtime();
@@ -789,7 +831,23 @@ fn live_writes_round_trip() {
             "a block appended to a to-do sits inside it"
         );
         match c.add_comment(&page.id, "From the test") {
-            Ok(_) => eprintln!("comments: {} on the page", c.comments(&page.id)?.len()),
+            Ok(made) => {
+                let listed = c.comments(&page.id)?;
+                eprintln!("comments: {} on the page", listed.len());
+                assert!(
+                    listed.iter().any(|x| x.id == made.id && x.mine),
+                    "the integration's own comment reads as its own"
+                );
+                c.update_comment(&made.id, &notion::Text::plain("From the test, edited"))?;
+                let listed = c.comments(&page.id)?;
+                assert!(
+                    listed
+                        .iter()
+                        .any(|x| x.id == made.id && x.text.to_plain() == "From the test, edited")
+                );
+                c.delete_comment(&made.id)?;
+                assert!(c.comments(&page.id)?.iter().all(|x| x.id != made.id));
+            }
             Err(e) => eprintln!("comments unavailable: {e}"),
         }
         Ok(())

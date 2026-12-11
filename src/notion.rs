@@ -1061,6 +1061,9 @@ pub fn agent(timeout_secs: u64) -> ureq::Agent {
 pub struct Client {
     agent: ureq::Agent,
     token: String,
+    /// The ids comments written through this integration carry: its own, and its owner's
+    /// (Notion credits an integration's comments to the person who connected it). Read once.
+    bot: std::sync::OnceLock<Vec<String>>,
 }
 
 impl Client {
@@ -1068,7 +1071,20 @@ impl Client {
         Client {
             agent: agent(30),
             token,
+            bot: std::sync::OnceLock::new(),
         }
+    }
+
+    fn own_ids(&self) -> &[String] {
+        self.bot.get_or_init(|| {
+            let Ok(v) = self.send("GET", "users/me", None) else {
+                return Vec::new();
+            };
+            [&v["id"], &v["bot"]["owner"]["user"]["id"]]
+                .into_iter()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect()
+        })
     }
 
     fn send(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -1521,8 +1537,26 @@ impl Client {
                     .as_str()
                     .map(pretty_date)
                     .unwrap_or_default(),
+                mine: c["created_by"]["id"]
+                    .as_str()
+                    .is_some_and(|by| self.own_ids().iter().any(|id| id == by)),
+                author: comment_author(c),
             })
             .collect())
+    }
+
+    pub fn update_comment(&self, id: &str, text: &Text) -> Result<(), String> {
+        self.send(
+            "PATCH",
+            &format!("comments/{id}"),
+            Some(json!({ "rich_text": text.to_api() })),
+        )
+        .map(drop)
+    }
+
+    pub fn delete_comment(&self, id: &str) -> Result<(), String> {
+        self.send("DELETE", &format!("comments/{id}"), None)
+            .map(drop)
     }
 
     pub fn add_comment(&self, page: &str, text: &str) -> Result<Comment, String> {
@@ -1538,6 +1572,8 @@ impl Client {
                 .as_str()
                 .map(pretty_date)
                 .unwrap_or_default(),
+            mine: true,
+            author: comment_author(&c),
         })
     }
 
@@ -1560,6 +1596,20 @@ pub struct Comment {
     pub id: String,
     pub text: Text,
     pub when: String,
+    /// Written through this integration, which Notion credits to the person who connected it:
+    /// the comments the API may let it change or delete.
+    #[serde(default)]
+    pub mine: bool,
+    /// Who wrote it, as Notion shows the name.
+    #[serde(default)]
+    pub author: String,
+}
+
+fn comment_author(c: &Value) -> String {
+    c["display_name"]["resolved_name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// A block to write: what the last line, Return, "Turn into" and indenting make.

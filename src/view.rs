@@ -225,7 +225,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         split = split.inspector(
             &s.comments_pane,
             |s: &mut App| &mut s.comments_pane,
-            comments_pane(s, &look),
+            comments_pane(s, &look, &mut layer),
         );
     }
     let shell = split.build(k);
@@ -932,7 +932,7 @@ fn problem(msg: &str, look: &Look) -> El {
     )
 }
 
-fn comments_pane(s: &App, look: &Look) -> El {
+fn comments_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     let k = &look.k;
     let page = s.current.clone().unwrap_or_default();
     let mut list = col()
@@ -962,26 +962,7 @@ fn comments_pane(s: &App, look: &Look) -> El {
         }
         Some(Comments::Ready(c)) => {
             for comment in c {
-                list = list.child(
-                    col()
-                        .key(format!("comment-{}", comment.id))
-                        .w_full()
-                        .gap(4.0)
-                        .child(
-                            text(comment.when.clone())
-                                .font(k.ty.small)
-                                .color(look.faint()),
-                        )
-                        .child(
-                            crate::blocks::rich_text(
-                                &comment.text,
-                                look.style(14.0, 21.0, 400.0),
-                                look.text(),
-                                look,
-                            )
-                            .selectable(true),
-                        ),
-                );
+                list = list.child(comment_row(s, comment, look, layer));
             }
         }
     }
@@ -1028,6 +1009,105 @@ fn comments_pane(s: &App, look: &Look) -> El {
                 .scroll(rune::ScrollSpec { stick_bottom: true }),
         )
         .child(composer)
+}
+
+/// One comment: when, then its text. Comments this integration wrote get a hover menu to edit
+/// or delete them, the only ones the API lets it change.
+fn comment_row(s: &App, c: &crate::notion::Comment, look: &Look, layer: &mut Vec<El>) -> El {
+    let k = &look.k;
+    let body = look.style(14.0, 21.0, 400.0);
+    let open = s.menu == Some(MenuAt::Comment(c.id.clone()));
+    let hovered = s.hover_comment.as_deref() == Some(c.id.as_str());
+    let actions = if c.mine && (hovered || open) {
+        let (mid, eid, did) = (c.id.clone(), c.id.clone(), c.id.clone());
+        let button = IconButton::new(&icons::MORE_HORIZONTAL)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label("Comment actions")
+            .expanded(open)
+            .on_press(move |s: &mut App| {
+                s.menu = if open {
+                    None
+                } else {
+                    Some(MenuAt::Comment(mid.clone()))
+                };
+            })
+            .build(k)
+            .key("comment-actions");
+        let mut menu = Menu::new(format!("comment-menu-{}", c.id))
+            .label("Comment")
+            .trigger(button)
+            .open(open)
+            .placement(Placement::BottomEnd)
+            .min_width(160.0)
+            .on_close(|s: &mut App| s.menu = None);
+        if open {
+            menu = menu
+                .item(
+                    MenuItem::new("Edit")
+                        .key("comment-edit")
+                        .on_select(move |s: &mut App| s.edit_comment(&eid)),
+                )
+                .item(
+                    MenuItem::new("Delete")
+                        .key("comment-delete")
+                        .icon(&icons::TRASH)
+                        .danger(true)
+                        .on_select(move |s: &mut App| s.delete_comment(&did)),
+                );
+        }
+        menu.build(k, layer)
+    } else {
+        el().h(24.0)
+    };
+    let editing = s.comment_edit.as_ref().filter(|(id, _)| *id == c.id);
+    let content = match editing {
+        Some((_, edit)) => text_input(edit, body)
+            .key("comment-editor")
+            .w_full()
+            .min_h(40.0)
+            .padding(10.0)
+            .radius(10.0)
+            .continuous_corners()
+            .fill(look.wash())
+            .color(look.text())
+            .caret(look.fg(1.0), look.fg(0.18))
+            .label("Edit comment")
+            .on_edit_opt(|s: &mut App| s.comment_edit.as_mut().map(|(_, e)| e))
+            .on_submit(|s: &mut App, _: &mut Tx| s.save_comment_edit())
+            .on_escape(|s: &mut App, _: &mut Tx| s.comment_edit = None),
+        None => crate::blocks::rich_text(&c.text, body, look.text(), look).selectable(true),
+    };
+    let hid = c.id.clone();
+    col()
+        .key(format!("comment-{}", c.id))
+        .w_full()
+        .gap(4.0)
+        .child(
+            row()
+                .w_full()
+                .h(24.0)
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(c.author.clone())
+                        .font(look.style(13.0, 18.0, 500.0))
+                        .color(look.text()),
+                )
+                .child(text(c.when.clone()).font(k.ty.small).color(look.faint()))
+                .child(spacer())
+                .child(actions),
+        )
+        .child(content)
+        .on_hover_change(move |s: &mut App, over: bool, tx: &mut Tx| {
+            if over {
+                s.hover_comment = Some(hid.clone());
+            } else if s.hover_comment.as_deref() == Some(hid.as_str()) {
+                s.hover_comment = None;
+            } else {
+                tx.live_only();
+            }
+        })
 }
 
 fn connect_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {

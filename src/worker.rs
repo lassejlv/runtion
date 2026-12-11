@@ -84,6 +84,13 @@ pub enum Job {
     Comments {
         page: String,
     },
+    EditComment {
+        id: String,
+        text: Text,
+    },
+    DeleteComment {
+        id: String,
+    },
     AddComment {
         page: String,
         text: String,
@@ -172,6 +179,8 @@ impl Job {
                 | Job::SetIcon { .. }
                 | Job::RemoveCover { .. }
                 | Job::AddComment { .. }
+                | Job::EditComment { .. }
+                | Job::DeleteComment { .. }
         )
     }
 
@@ -265,6 +274,8 @@ impl Job {
                 emoji,
             },
             Job::RemoveCover { id, kind } => Job::RemoveCover { id: r(id), kind },
+            Job::EditComment { id, text } => Job::EditComment { id: r(id), text },
+            Job::DeleteComment { id } => Job::DeleteComment { id: r(id) },
             Job::AddComment { page, text, temp } => Job::AddComment {
                 page: r(page),
                 text,
@@ -309,6 +320,13 @@ impl Worker {
                             }
                             Done::Created { temp, item } => {
                                 ids.insert(temp.clone(), item.id.clone());
+                            }
+                            Done::Commented {
+                                temp,
+                                comment: Ok(c),
+                                ..
+                            } => {
+                                ids.insert(temp.clone(), c.id.clone());
                             }
                             _ => {}
                         }
@@ -393,6 +411,15 @@ impl Worker {
 }
 
 /// One write, and what the app should hear about it (nothing when it simply worked).
+/// Notion answers "not found" for a comment the integration didn't write.
+fn not_ours(e: String) -> String {
+    if e.contains("404") || e.contains("object_not_found") || e.contains("Could not find") {
+        "Notion only lets Runtion change comments written through it.".to_owned()
+    } else {
+        e
+    }
+}
+
 fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
     let failed = |e: String| Some(Done::WriteFailed(e));
     match job {
@@ -465,6 +492,16 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             .err()
             .and_then(failed),
         Job::RemoveCover { id, kind } => client.remove_cover(&id, kind).err().and_then(failed),
+        Job::EditComment { id, text } => client
+            .update_comment(&id, &text)
+            .err()
+            .map(not_ours)
+            .and_then(failed),
+        Job::DeleteComment { id } => client
+            .delete_comment(&id)
+            .err()
+            .map(not_ours)
+            .and_then(failed),
         Job::AddComment { page, text, temp } => Some(Done::Commented {
             comment: client.add_comment(&page, &text),
             page,

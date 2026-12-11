@@ -24,7 +24,7 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 - **Pages.** New page or database row (Ctrl/⌘ N), rename by clicking the title, pick an emoji icon, remove a cover, move to Notion's trash (with a confirm and Undo), copy link, open in Notion.
 - **Databases.** A table with coloured status and select pills and checkboxes you tick in place, or a board grouped by status or select. Filter, sort by any column, add a row.
 - **Properties.** Open a row and change its checkbox, select, status, multi-select, text, number, URL, email, phone and date properties in place.
-- **Comments.** A side pane to read a page's comments and add one (Ctrl/⌘ Shift M).
+- **Comments.** A side pane to read a page's comments, add one, and edit or delete your own (Ctrl/⌘ Shift M).
 - **Search.** Ctrl/⌘ K finds any page or database by title. Arrow keys and Return.
 - **Back and forward** (Ctrl/⌘ [ and ]), **reload** (Ctrl/⌘ R), **sidebar** (Ctrl/⌘ Shift B).
 - **Offline.** The last copy of the workspace and each page you opened stays on disk, so the app starts on your pages at once and still shows them without a connection.

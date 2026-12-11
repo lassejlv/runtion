@@ -37,7 +37,7 @@ else
     [[ "${APPLE_TEAM_ID:-}" =~ ^[A-Z0-9]{10}$ ]] || { echo "APPLE_TEAM_ID is required." >&2; exit 1; }
     args=(--force --sign "$identity" --options runtime --timestamp)
     [[ -n "${APPLE_SIGNING_KEYCHAIN:-}" ]] && args+=(--keychain "$APPLE_SIGNING_KEYCHAIN")
-    echo "Signing with Developer ID for team $APPLE_TEAM_ID…"
+    echo "Signing with Developer ID for team ${APPLE_TEAM_ID}…"
     codesign "${args[@]}" "$app/Contents/MacOS/runtion"
     codesign "${args[@]}" "$app"
     details=$(codesign --display --verbose=4 "$app" 2>&1)
@@ -77,3 +77,6 @@ fi
 
 (cd "$out" && shasum -a 256 "runtion-$target.app.zip" > "runtion-$target.app.zip.sha256")
 ls -la "$out"
+for f in "$zip" "$dmg" "$out/runtion-$target.app.zip" "$out/runtion-$target.app.zip.sha256"; do
+    [[ -s "$f" ]] || { echo "Missing $f" >&2; exit 1; }
+done

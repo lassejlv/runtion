@@ -39,26 +39,24 @@ Grab the build for your computer from the [latest release](https://github.com/la
 
 | Platform | File |
 | --- | --- |
-| macOS, Apple silicon | `Runtion-<version>-aarch64-apple-darwin.zip` |
-| macOS, Intel | `Runtion-<version>-x86_64-apple-darwin.zip` |
+| macOS, Apple silicon | `Runtion-<version>-aarch64-apple-darwin.dmg` (or `.zip`) |
+| macOS, Intel | `Runtion-<version>-x86_64-apple-darwin.dmg` (or `.zip`) |
 | Windows, x64 | `Runtion-<version>-x86_64-pc-windows-msvc.zip` |
 | Windows, Arm | `Runtion-<version>-aarch64-pc-windows-msvc.zip` |
 | Linux, x64 | `runtion-<version>-x86_64-unknown-linux-gnu.tar.gz` |
 | Linux, Arm | `runtion-<version>-aarch64-unknown-linux-gnu.tar.gz` |
 
-The builds aren't signed yet. On macOS, unzip, move Runtion to Applications, then right-click it → **Open** the first time. On Windows, choose **More info** → **Run anyway** if SmartScreen asks.
+On macOS, open the DMG (or unzip) and drag Runtion to Applications: the app is signed with Developer ID and notarized by Apple. The Windows builds aren't signed yet, so choose **More info** → **Run anyway** if SmartScreen asks.
 
 **Updates install themselves.** Runtion checks for a new release at start and every six hours, downloads the one for your computer, checks it against the release's SHA-256, and swaps it in. **Restart to update** appears at the bottom of the sidebar when it's ready. Turn this off, or check now, from the account menu at the bottom of the sidebar.
 
-## Run it
+## Connect your workspace
 
-1. Make an internal integration at [notion.so/my-integrations](https://www.notion.so/my-integrations). Give it Read, Update and Insert content, and Read and Insert comments for the comments pane.
+1. Make an internal integration at [notion.so/profile/integrations](https://www.notion.so/profile/integrations). Give it Read, Update and Insert content, and Read and Insert comments for the comments pane.
 2. In Notion, share the pages you want with it (⋯ → Connections).
-3. Run with its secret:
+3. In Runtion, choose **Connect Notion** at the bottom of the sidebar and paste the secret. It's checked with Notion and kept in the OS vault (macOS Keychain, Windows Credential Manager, Linux Secret Service). [The full guide](docs/connect-notion.md).
 
-```sh
-NOTION_TOKEN=ntn_… cargo run --release
-```
+`NOTION_TOKEN=ntn_… runtion` works too, and wins over a saved secret.
 
 Without a token it opens a small demo workspace.
 
@@ -96,6 +94,8 @@ Rune is pre-release: every Rune crate and the `[patch.crates-io]` table pin `dev
 | `src/worker.rs` | Background reads, and the one ordered writer thread |
 | `src/cache.rs` | The offline copy on disk |
 | `src/updater.rs` | Finding, checking and installing a newer release |
+| `src/secret.rs` | The token in the OS vault |
+| `packaging/` | macOS signing, notarization and DMG scripts, app icon, Info.plist |
 | `src/view.rs` | Shell, sidebar, toolbar, menus, search, comments, dialogs |
 | `src/blocks.rs` | A page and its blocks |
 | `src/database.rs` | A database as a table |

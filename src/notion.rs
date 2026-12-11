@@ -925,7 +925,7 @@ impl Client {
             let v: Value = res.body_mut().read_json().map_err(|e| e.to_string())?;
             if status >= 400 {
                 return Err(match status {
-                    401 => "Notion didn't accept the token. Check NOTION_TOKEN.".to_owned(),
+                    401 => "Notion didn't accept that token. Copy the secret again from the integration's page.".to_owned(),
                     404 => "This page isn't shared with the integration.".to_owned(),
                     _ => v["message"]
                         .as_str()
@@ -979,6 +979,16 @@ impl Client {
     }
 
     /// The first name of the person who added the integration, when Notion says.
+    /// Checks the token with Notion, and returns the first name of whoever added the integration.
+    pub fn validate(&self) -> Result<Option<String>, String> {
+        let v = self.send("GET", "users/me", None)?;
+        Ok(v["bot"]["owner"]["user"]["name"]
+            .as_str()
+            .or_else(|| v["name"].as_str())
+            .and_then(|n| n.split_whitespace().next())
+            .map(str::to_owned))
+    }
+
     pub fn owner_first_name(&self) -> Option<String> {
         let v = self.send("GET", "users/me", None).ok()?;
         let name = v["bot"]["owner"]["user"]["name"]

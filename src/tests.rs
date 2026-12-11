@@ -657,3 +657,46 @@ fn links_to_pages_and_the_table_of_contents_work() {
     tap(&mut rt, "b-tr-link");
     assert_eq!(rt.state.current.as_deref(), Some("trip-packing"));
 }
+
+#[test]
+fn connect_opens_from_the_sidebar_and_checks_the_token_shape() {
+    let mut rt = runtime();
+    tap(&mut rt, "connect-row");
+    assert!(rt.state.connect.is_some());
+    assert!(
+        rt.state
+            .connect
+            .as_ref()
+            .is_some_and(|c| c.edit.is_secure()),
+        "the secret is hidden while typed"
+    );
+    tap(&mut rt, "connect-submit");
+    assert!(
+        rt.state
+            .connect
+            .as_ref()
+            .and_then(|c| c.error.as_deref())
+            .is_some_and(|e| e.contains("Paste"))
+    );
+    tap(&mut rt, "connect-token");
+    rt.paste("hunter2");
+    settle(&mut rt);
+    tap(&mut rt, "connect-submit");
+    assert!(
+        rt.state
+            .connect
+            .as_ref()
+            .and_then(|c| c.error.as_deref())
+            .is_some_and(|e| e.contains("ntn_"))
+    );
+    tap(&mut rt, "connect-cancel");
+    assert!(rt.state.connect.is_none());
+}
+
+#[test]
+fn the_demo_account_menu_offers_connect() {
+    let mut rt = runtime();
+    tap(&mut rt, "user");
+    tap(&mut rt, "menu-connect");
+    assert!(rt.state.connect.is_some());
+}

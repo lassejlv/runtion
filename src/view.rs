@@ -221,6 +221,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.confirm_trash.is_some() {
         trash_dialog(s, &look, &mut layer);
     }
+    if s.connect.is_some() {
+        connect_dialog(s, &look, &mut layer);
+    }
     let mut root = el().key("window").w_full().h_full().child(shell);
     if alpha < 1.0 && cfg!(target_os = "macos") {
         root = root.system_material(SystemMaterial::Sidebar);
@@ -277,12 +280,23 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     .gap(10.0)
                     .child(text(e.clone()).font(k.ty.ui).color(look.muted()).wrap())
                     .child(
-                        row().child(
-                            Button::new("Try again")
-                                .on_press(|s: &mut App| s.reload())
-                                .build(k)
-                                .key("nav-retry"),
-                        ),
+                        row()
+                            .gap(8.0)
+                            .child(
+                                Button::new("Try again")
+                                    .on_press(|s: &mut App| s.reload())
+                                    .build(k)
+                                    .key("nav-retry"),
+                            )
+                            .children((s.token_source == Some(crate::TokenSource::Vault)).then(
+                                || {
+                                    Button::new("Use another token")
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_press(|s: &mut App, tx: &mut Tx| s.open_connect(tx))
+                                        .build(k)
+                                        .key("nav-reconnect")
+                                },
+                            )),
                     ),
             );
         }
@@ -336,14 +350,22 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         _ => {}
     }
     if s.sync == Sync::Demo {
-        footer = footer.child(
-            text("Demo workspace. Set NOTION_TOKEN to open yours.")
-                .key("demo-note")
-                .font(k.ty.small)
-                .color(look.faint())
-                .wrap()
-                .px(10.0),
-        );
+        footer = footer
+            .child(
+                text("This is a demo workspace.")
+                    .key("demo-note")
+                    .font(k.ty.small)
+                    .color(look.faint())
+                    .wrap()
+                    .px(10.0),
+            )
+            .child(
+                SidebarRow::new("Connect Notion")
+                    .icon(&icons::LINK)
+                    .on_select(|s: &mut App, tx: &mut Tx| s.open_connect(tx))
+                    .build(k)
+                    .key("connect-row"),
+            );
     } else if s.offline {
         footer = footer.child(
             text("Offline. Showing the saved copy.")
@@ -428,8 +450,27 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                 .on_select_tx(|s: &mut App, tx: &mut Tx| {
                     s.follow_link("https://www.notion.so", tx)
                 }),
-        )
-        .build(k, layer);
+        );
+    let menu = match (&s.sync, s.token_source) {
+        (Sync::Demo, _) => menu.item(
+            MenuItem::new("Connect Notion…")
+                .key("menu-connect")
+                .icon(&icons::LINK)
+                .on_select_tx(|s: &mut App, tx: &mut Tx| s.open_connect(tx)),
+        ),
+        (_, Some(crate::TokenSource::Vault)) => menu.separator().item(
+            MenuItem::new("Disconnect Notion")
+                .key("menu-disconnect")
+                .description(format!(
+                    "Removes the token from {}",
+                    crate::secret::vault_name()
+                ))
+                .danger(true)
+                .on_select_tx(|s: &mut App, tx: &mut Tx| s.disconnect(tx.clock())),
+        ),
+        _ => menu,
+    };
+    let menu = menu.build(k, layer);
     footer = footer.child(menu);
     let body = sb.footer(footer).build(k);
     let at = match &s.menu {
@@ -973,6 +1014,115 @@ fn comments_pane(s: &App, look: &Look) -> El {
                 .scroll(rune::ScrollSpec { stick_bottom: true }),
         )
         .child(composer)
+}
+
+fn connect_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
+    let k = &look.k;
+    let Some(c) = &s.connect else { return };
+    let step = |n: &str, body: El| {
+        row()
+            .w_full()
+            .gap(10.0)
+            .child(
+                row()
+                    .size(22.0, 22.0)
+                    .radius(11.0)
+                    .center()
+                    .shrink_by(0.0)
+                    .fill(look.wash())
+                    .child(
+                        text(n.to_owned())
+                            .font(k.ty.small_medium)
+                            .color(look.muted()),
+                    ),
+            )
+            .child(col().grow(1.0).min_w(0.0).pt(2.0).child(body))
+    };
+    let line = |t: &str| {
+        text(t.to_owned())
+            .font(look.style(14.0, 20.0, 400.0))
+            .color(look.text())
+            .wrap()
+    };
+    let open_integrations = Button::new("Open Notion integrations")
+        .variant(ButtonVariant::Outline)
+        .icon(&icons::EXTERNAL_LINK)
+        .on_press(|s: &mut App, tx: &mut Tx| {
+            s.follow_link("https://www.notion.so/profile/integrations", tx)
+        })
+        .build(k)
+        .key("connect-open");
+    let field = rune_kit::TextInput::new(&c.edit)
+        .placeholder("ntn_…")
+        .label("Integration secret")
+        .secure()
+        .width(None)
+        .disabled(c.checking)
+        .on_edit_opt(|s: &mut App| s.connect.as_mut().map(|c| &mut c.edit))
+        .on_submit(|s: &mut App, _: &mut Tx| s.submit_connect())
+        .build(k)
+        .key("connect-token");
+    let mut body = col()
+        .key("connect-body")
+        .w_full()
+        .px(16.0)
+        .pt(4.0)
+        .pb(16.0)
+        .gap(14.0)
+        .child(step("1", col().gap(8.0).child(line("Make an internal integration and give it Read, Update and Insert content, plus Read and Insert comments.")).child(row().child(open_integrations))))
+        .child(step("2", line("In Notion, open each top-level page you want here, then ⋯ → Connections → your integration.")))
+        .child(step("3", col().w_full().gap(8.0).child(line("Paste the integration's secret.")).child(field)));
+    if let Some(e) = &c.error {
+        body = body.child(
+            text(e.clone())
+                .key("connect-error")
+                .font(look.style(13.0, 18.0, 400.0))
+                .color(look.tint(Tint::Red))
+                .wrap(),
+        );
+    }
+    body = body.child(
+        text(format!(
+            "Runtion keeps it in {} and sends it only to Notion.",
+            crate::secret::vault_name()
+        ))
+        .font(look.style(13.0, 18.0, 400.0))
+        .color(look.faint())
+        .wrap(),
+    );
+    let connect = if c.checking {
+        Button::new("Checking…")
+            .variant(ButtonVariant::Loading)
+            .build(k)
+            .key("connect-submit")
+    } else {
+        Button::new("Connect")
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut App| s.submit_connect())
+            .build(k)
+            .key("connect-submit")
+    };
+    let footer = row()
+        .w_full()
+        .gap(8.0)
+        .child(spacer())
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut App| s.connect = None)
+                .build(k)
+                .key("connect-cancel"),
+        )
+        .child(connect);
+    Dialog::new("connect", "Connect your Notion workspace")
+        .open(true)
+        .width(480.0)
+        .fit()
+        .body_padded(false)
+        .on_close(|s: &mut App| s.connect = None)
+        .child(body)
+        .footer(footer)
+        .build(k, layer);
 }
 
 /// The kit with its contrast button turned solid red: destructive confirms are filled, not ghost.

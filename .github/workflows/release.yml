@@ -19,6 +19,10 @@ on:
         description: Upload to the release (off keeps the downloads as workflow artifacts)
         type: boolean
         default: true
+      only:
+        description: Build only these targets (space-separated, empty for all)
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -42,22 +46,26 @@ jobs:
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    env:
+      SKIP: ${{ inputs.only != '' && inputs.only != null && !contains(inputs.only, matrix.target) }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        if: env.SKIP != 'true'
         with:
           ref: ${{ env.TAG }}
 
       - name: Linux libraries
-        if: runner.os == 'Linux'
+        if: env.SKIP != 'true' && (runner.os == 'Linux')
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
             libxi-dev libxrandr-dev libvulkan-dev libfontconfig-dev libdbus-1-dev
 
       - name: Rust
+        if: env.SKIP != 'true'
         run: |
           if ! command -v rustup >/dev/null; then
             if [ "$RUNNER_OS" = "Windows" ]; then
@@ -75,10 +83,12 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
+        if: env.SKIP != 'true'
         with:
           key: ${{ matrix.target }}
 
       - name: Version
+        if: env.SKIP != 'true'
         run: |
           if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
             version="${TAG#v}"
@@ -90,14 +100,15 @@ jobs:
           echo "Building $version"
 
       - name: Build
+        if: env.SKIP != 'true'
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Test the macOS updater's bundle swap
-        if: matrix.target == 'aarch64-apple-darwin'
+        if: env.SKIP != 'true' && (matrix.target == 'aarch64-apple-darwin')
         run: cargo test --target ${{ matrix.target }} updater
 
       - name: Apple signing credentials
-        if: runner.os == 'macOS'
+        if: env.SKIP != 'true' && (runner.os == 'macOS')
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -108,19 +119,19 @@ jobs:
         run: packaging/macos-signing-setup.sh
 
       - name: Package (macOS)
-        if: runner.os == 'macOS'
+        if: env.SKIP != 'true' && (runner.os == 'macOS')
         env:
           APPLE_REQUIRE_SIGNING: '1'
         run: packaging/macos-package.sh ${{ matrix.target }} "$VERSION" dist
 
       - name: Remove Apple signing credentials
-        if: always() && runner.os == 'macOS' && env.APPLE_SIGNING_DIR != ''
+        if: env.SKIP != 'true' && (always() && runner.os == 'macOS' && env.APPLE_SIGNING_DIR != '')
         run: |
           security delete-keychain "$APPLE_SIGNING_DIR/signing.keychain-db" || true
           rm -rf "$APPLE_SIGNING_DIR"
 
       - name: Package (Windows, Linux)
-        if: runner.os != 'macOS'
+        if: env.SKIP != 'true' && (runner.os != 'macOS')
         run: |
           t=${{ matrix.target }}
           mkdir -p dist
@@ -146,15 +157,16 @@ jobs:
           ls -la dist
 
       - name: Upload to the release
-        if: env.PUBLISH == 'true'
+        if: env.SKIP != 'true' && (env.PUBLISH == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Keep as workflow artifacts
-        if: env.PUBLISH != 'true'
+        if: env.SKIP != 'true' && (env.PUBLISH != 'true')
         uses: actions/upload-artifact@v4
         with:
           name: runtion-${{ matrix.target }}
           path: dist/*
+          if-no-files-found: error
           retention-days: 7

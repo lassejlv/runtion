@@ -16,6 +16,7 @@ mod database;
 mod demo;
 mod icons;
 mod notion;
+mod secret;
 mod updater;
 mod view;
 mod worker;
@@ -181,6 +182,25 @@ impl Updates {
     }
 }
 
+/// The "Connect Notion" dialog.
+pub struct Connect {
+    pub edit: TextEdit,
+    pub error: Option<String>,
+    pub checking: bool,
+}
+
+/// Where the token came from: the environment wins over the vault, and only a vault token can
+/// be disconnected from inside the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenSource {
+    Env,
+    Vault,
+}
+
+/// What checking a pasted token found: the token and the owner's first name, a note when the
+/// vault refused it (the app still connects for this session), or why Notion said no.
+type Checked = Result<(String, Option<String>, Option<String>), String>;
+
 pub struct Trashed {
     pub id: String,
     pub kind: Kind,
@@ -237,6 +257,10 @@ pub struct App {
     pub auto_update: bool,
     updates: Option<Updates>,
     next_update_check: f64,
+    pub connect: Option<Connect>,
+    pub token_source: Option<TokenSource>,
+    checked: std::sync::Arc<std::sync::Mutex<Vec<Checked>>>,
+    waker: Option<rune::Waker>,
     image_cache: Option<ImageCache>,
     prefs: Prefs,
     worker: Option<Worker>,
@@ -285,6 +309,10 @@ impl App {
             auto_update: true,
             updates: None,
             next_update_check: 0.0,
+            connect: None,
+            token_source: None,
+            checked: std::sync::Arc::default(),
+            waker: None,
             image_cache: None,
             prefs: Prefs::memory(),
             worker: None,
@@ -574,6 +602,101 @@ impl App {
         if let Err(e) = self.prefs.set("translucent", &self.translucent) {
             self.notice = Some((format!("Couldn't save the setting: {e}"), f64::MAX));
         }
+    }
+
+    pub fn open_connect(&mut self, tx: &mut Tx) {
+        self.menu = None;
+        let mut edit = TextEdit::new("");
+        edit.set_secure(true);
+        edit.focused = true;
+        self.connect = Some(Connect {
+            edit,
+            error: None,
+            checking: false,
+        });
+        tx.focus("connect-token", false);
+    }
+
+    /// Checks the pasted token with Notion off the UI thread, then saves it to the vault.
+    pub fn submit_connect(&mut self) {
+        let Some(c) = &mut self.connect else { return };
+        if c.checking {
+            return;
+        }
+        let token = c.edit.text.trim().to_owned();
+        if token.is_empty() {
+            c.error = Some("Paste the integration's secret first.".into());
+            return;
+        }
+        if !(token.starts_with("ntn_") || token.starts_with("secret_")) {
+            c.error =
+                Some("That doesn't look like an integration secret. They start with ntn_.".into());
+            return;
+        }
+        c.checking = true;
+        c.error = None;
+        let (out, waker) = (std::sync::Arc::clone(&self.checked), self.waker.clone());
+        let _ = std::thread::Builder::new().name("runtion-connect".into()).spawn(move || {
+            let result = notion::Client::new(token.clone()).validate().map(|name| {
+                let note = secret::save(&token).err().map(|e| format!("Connected, but {} didn't keep the token ({e}), so you'll paste it again next time.", secret::vault_name()));
+                (token, name, note)
+            });
+            out.lock().expect("connect results").push(result);
+            if let Some(w) = waker {
+                w();
+            }
+        });
+    }
+
+    /// Switches from the demo (or another workspace) to the one behind `token`.
+    fn go_live(&mut self, token: String, source: TokenSource) {
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        let w = Worker::start(token, waker);
+        w.send(Job::Sync);
+        self.worker = Some(w);
+        self.token_source = Some(source);
+        self.sync = Sync::Loading;
+        self.items.clear();
+        self.docs.clear();
+        self.images.clear();
+        self.comments.clear();
+        self.current = None;
+        self.back.clear();
+        self.forward.clear();
+        self.expanded.clear();
+        self.first_name = None;
+        self.editing = None;
+        self.title_edit = None;
+    }
+
+    /// Forgets the saved token and goes back to the demo workspace.
+    pub fn disconnect(&mut self, now: f64) {
+        self.menu = None;
+        if let Err(e) = secret::forget() {
+            self.say(
+                format!(
+                    "Couldn't remove the token from {}: {e}",
+                    secret::vault_name()
+                ),
+                now,
+            );
+            return;
+        }
+        let _ = self.prefs.set("last", &"");
+        self.worker = None;
+        self.token_source = None;
+        self.sync = Sync::Demo;
+        self.items = demo::items();
+        self.docs.clear();
+        self.comments.clear();
+        self.current = None;
+        self.back.clear();
+        self.forward.clear();
+        self.first_name = Some("Lasse".into());
+        self.navigate("home", false);
+        self.say("Disconnected. The token is gone from this computer.", now);
     }
 
     /// "Check for updates": looks now, and installs what it finds.
@@ -1630,20 +1753,15 @@ fn setup(s: &mut App, waker: rune::Waker) {
         done: std::sync::Arc::default(),
         waker: waker.clone(),
     });
+    s.waker = Some(waker);
     if s.sync != Sync::Demo || std::env::var_os("RUNTION_DEMO").is_some() {
         return;
     }
-    let Some(token) = App::token() else { return };
-    let w = Worker::start(token, waker);
-    w.send(Job::Sync);
-    s.worker = Some(w);
-    s.sync = Sync::Loading;
-    s.items.clear();
-    s.docs.clear();
-    s.current = None;
-    s.back.clear();
-    s.expanded.clear();
-    s.first_name = None;
+    if let Some(token) = App::token() {
+        s.go_live(token, TokenSource::Env);
+    } else if let Some(token) = secret::load() {
+        s.go_live(token, TokenSource::Vault);
+    }
 }
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
@@ -1662,6 +1780,28 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if s.copied.is_some() && now >= s.copied_until {
         s.copied = None;
         changed = true;
+    }
+    let checked = std::mem::take(&mut *s.checked.lock().expect("connect results"));
+    for result in checked {
+        changed = true;
+        match result {
+            Ok((token, name, note)) => {
+                s.connect = None;
+                s.go_live(token, TokenSource::Vault);
+                if name.is_some() {
+                    s.first_name = name;
+                }
+                if let Some(n) = note {
+                    s.say(n, now);
+                }
+            }
+            Err(e) => {
+                if let Some(c) = &mut s.connect {
+                    c.checking = false;
+                    c.error = Some(e);
+                }
+            }
+        }
     }
     let found = s.updates.as_ref().map(Updates::take).unwrap_or_default();
     for u in found {
@@ -1892,6 +2032,20 @@ fn spec() -> AppSpec<App> {
             ("update-ready", |s| s.update = Update::Ready("0.2.0".into())),
             ("update-installing", |s| {
                 s.update = Update::Installing("0.2.0".into())
+            }),
+            ("connect", |s| {
+                let mut edit = TextEdit::new("ntn_1234567890abcdef");
+                edit.set_secure(true);
+                s.connect = Some(Connect {
+                    edit,
+                    error: None,
+                    checking: false,
+                });
+            }),
+            ("connect-error", |s| {
+                let mut edit = TextEdit::new("ntn_wrong");
+                edit.set_secure(true);
+                s.connect = Some(Connect { edit, error: Some("Notion didn't accept that token. Copy the secret again from the integration's page.".into()), checking: false });
             }),
             ("solid", |s| s.translucent = false),
         ],

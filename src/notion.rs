@@ -448,6 +448,9 @@ pub struct Block {
     pub id: String,
     pub kind: BlockKind,
     pub children: Vec<Block>,
+    /// A toggle whose blocks inside haven't been read yet: they are when it opens.
+    #[serde(default)]
+    pub unloaded: bool,
 }
 
 impl Block {
@@ -456,6 +459,7 @@ impl Block {
             id: id.into(),
             kind,
             children: Vec::new(),
+            unloaded: false,
         }
     }
 
@@ -1235,8 +1239,20 @@ impl Client {
                 e => e.to_string(),
             })?;
             let status = res.status().as_u16();
-            if status == 429 && tries < 4 {
-                std::thread::sleep(Duration::from_millis(400 * tries));
+            if status == 429 {
+                if tries >= 6 {
+                    return Err(BUSY.to_owned());
+                }
+                // Notion says how long to wait; without that, wait a little longer each time.
+                let wait = res
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .map_or(Duration::from_millis(500 * tries), |secs| {
+                        Duration::from_secs_f64(secs.clamp(0.2, 30.0))
+                    });
+                std::thread::sleep(wait);
                 continue;
             }
             let v: Value = res.body_mut().read_json().map_err(|e| e.to_string())?;
@@ -1369,6 +1385,11 @@ impl Client {
         })
     }
 
+    /// The blocks inside block `id`: a toggle's, read when it opens.
+    pub fn block_children(&self, id: &str) -> Result<Vec<Block>, String> {
+        self.children(id, 1)
+    }
+
     fn children(&self, id: &str, depth: u8) -> Result<Vec<Block>, String> {
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
@@ -1385,7 +1406,13 @@ impl Client {
                         b.kind,
                         BlockKind::ChildPage(_) | BlockKind::ChildDatabase(_)
                     );
-                if nested && depth < MAX_DEPTH {
+                let folds = matches!(
+                    b.kind,
+                    BlockKind::Toggle(_) | BlockKind::Heading { toggle: true, .. }
+                );
+                if nested && folds {
+                    b.unloaded = true;
+                } else if nested && depth < MAX_DEPTH {
                     b.children = self.children(&b.id, depth + 1)?;
                 }
                 out.push(b);
@@ -2207,11 +2234,12 @@ impl NewBlock {
 const UNREACHABLE: &str = "Couldn't reach Notion. Check your connection.";
 const SLOW: &str = "Notion took too long to answer.";
 const TROUBLE: &str = "Notion is having trouble";
+const BUSY: &str = "Notion asked to slow down. It will be tried again.";
 
-/// Whether error `e` passes on its own: no connection, a timeout, or Notion's servers failing,
-/// rather than Notion refusing the change.
+/// Whether error `e` passes on its own: no connection, a timeout, Notion's servers failing or
+/// asking to slow down, rather than Notion refusing the change.
 pub fn is_transient(e: &str) -> bool {
-    e == UNREACHABLE || e == SLOW || e.starts_with(TROUBLE)
+    e == UNREACHABLE || e == SLOW || e == BUSY || e.starts_with(TROUBLE)
 }
 
 /// A property ID as views name it: data sources give the same IDs percent-encoded.

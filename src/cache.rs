@@ -69,3 +69,58 @@ pub fn forget_doc(token: &str, id: &str) {
         let _ = std::fs::remove_file(p);
     }
 }
+
+/// An image's place on disk, named by its address without the query: Notion signs its files'
+/// addresses afresh each hour, but the file behind one stays the same.
+fn image_path(token: &str, url: &str) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let stable = url.split('?').next().unwrap_or(url);
+    let hash = Sha256::digest(stable.as_bytes());
+    let name: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
+    Some(workspace_dir(token)?.join("images").join(name))
+}
+
+/// The bytes of an image seen before, without asking the network.
+pub fn load_image(token: &str, url: &str) -> Option<Vec<u8>> {
+    std::fs::read(image_path(token, url)?).ok()
+}
+
+/// Keeps an image's bytes for next time; images over 16 MB aren't kept, and past 400 kept
+/// images the 100 least recently written go.
+pub fn save_image(token: &str, url: &str, bytes: &[u8]) {
+    if bytes.len() > 16 * 1024 * 1024 {
+        return;
+    }
+    let Some(path) = image_path(token, url) else {
+        return;
+    };
+    if let Some(folder) = path.parent()
+        && let Ok(list) = std::fs::read_dir(folder)
+    {
+        let mut kept: Vec<(std::time::SystemTime, PathBuf)> = list
+            .flatten()
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        if kept.len() >= 400 {
+            kept.sort();
+            for (_, old) in kept.into_iter().take(100) {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+    write(path, bytes.to_vec());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::image_path;
+
+    #[test]
+    fn an_image_keeps_its_place_when_notion_signs_it_again() {
+        let a = image_path("t", "https://files.notion/a/photo.png?X-Amz-Date=1");
+        let b = image_path("t", "https://files.notion/a/photo.png?X-Amz-Date=2");
+        let c = image_path("t", "https://files.notion/b/photo.png?X-Amz-Date=1");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+    }
+}

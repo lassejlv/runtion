@@ -295,6 +295,8 @@ pub struct App {
     pub back: Vec<String>,
     pub forward: Vec<String>,
     pub open_toggles: HashSet<String>,
+    /// Toggles whose blocks are being read.
+    pub loading_toggles: HashSet<String>,
     pub palette: Option<Palette>,
     pub menu: Option<MenuAt>,
     /// The "Turn into" submenu of the block menu.
@@ -450,6 +452,7 @@ impl App {
             back: Vec::new(),
             forward: Vec::new(),
             open_toggles: HashSet::new(),
+            loading_toggles: HashSet::new(),
             palette: None,
             menu: None,
             submenu: false,
@@ -932,6 +935,34 @@ impl App {
     pub fn toggle_block(&mut self, id: &str) {
         if !self.open_toggles.remove(id) {
             self.open_toggles.insert(id.to_owned());
+            if let Some(page) = self.current.clone() {
+                self.load_toggles(&page);
+            }
+        }
+    }
+
+    /// Reads the blocks inside page `page`'s open toggles that haven't been read yet.
+    fn load_toggles(&mut self, page: &str) {
+        let Some(Body::Page { blocks, .. }) = self.docs.get(page).map(|d| &d.body) else {
+            return;
+        };
+        fn walk(bs: &[Block], open: &HashSet<String>, out: &mut Vec<String>) {
+            for b in bs {
+                if b.unloaded && open.contains(&b.id) {
+                    out.push(b.id.clone());
+                }
+                walk(&b.children, open, out);
+            }
+        }
+        let mut want = Vec::new();
+        walk(blocks, &self.open_toggles, &mut want);
+        for block in want {
+            if self.worker.is_some() && self.loading_toggles.insert(block.clone()) {
+                self.send(Job::Children {
+                    page: page.to_owned(),
+                    block,
+                });
+            }
         }
     }
 
@@ -2414,6 +2445,28 @@ impl App {
                 self.say(format!("Couldn't upload “{name}”: {error}"), now);
             }
             Done::People(people) => self.people = people,
+            Done::Children {
+                page,
+                block,
+                children,
+            } => {
+                self.loading_toggles.remove(&block);
+                match children {
+                    Ok(list) => {
+                        if let Some(b) = self
+                            .docs
+                            .get_mut(&page)
+                            .and_then(Doc::blocks_mut)
+                            .and_then(|bs| notion::find_block_mut(bs, &block))
+                        {
+                            b.children = list;
+                            b.unloaded = false;
+                        }
+                        self.want_images(&page);
+                    }
+                    Err(e) => self.say(format!("Couldn't open the toggle: {e}"), now),
+                }
+            }
             Done::Inline { doc } => {
                 if self.current.as_deref() != Some(doc.id.as_str()) {
                     self.docs.insert(doc.id.clone(), doc);
@@ -2489,6 +2542,7 @@ impl App {
                 self.want_databases(&id);
                 if open && !database {
                     self.scan_comments(&id);
+                    self.load_toggles(&id);
                 }
                 if open && database && self.db.view.is_some() {
                     self.query_view();

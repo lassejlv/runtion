@@ -1311,6 +1311,15 @@ fn comment_marker(s: &App, id: &str, look: &Look) -> Option<El> {
 }
 
 fn children(s: &App, b: &Block, depth: u8, look: &Look, layer: &mut Vec<El>) -> Option<El> {
+    if b.unloaded {
+        return Some(
+            text("Loading…")
+                .key("children-loading")
+                .font(look.style(14.0, 22.0, 400.0))
+                .color(look.faint())
+                .py(2.0),
+        );
+    }
     (!b.children.is_empty()).then(|| {
         col()
             .key("children")

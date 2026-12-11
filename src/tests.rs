@@ -1843,6 +1843,91 @@ fn long_pages_lay_out_only_what_is_near() {
 }
 
 #[test]
+fn toggles_read_their_blocks_when_they_open() {
+    let mut rt = runtime();
+    if let Some(b) = rt
+        .state
+        .docs
+        .get_mut("home")
+        .and_then(notion::Doc::blocks_mut)
+        .and_then(|bs| notion::find_block_mut(bs, "h-tg"))
+    {
+        b.children.clear();
+        b.unloaded = true;
+    }
+    rt.invalidate();
+    settle(&mut rt);
+    tap(&mut rt, "b-h-tg/toggle");
+    assert!(rt.state.open_toggles.contains("h-tg"));
+    assert!(
+        rt.find("children-loading").is_some(),
+        "it says it's reading them"
+    );
+    rt.state.apply(
+        worker::Done::Children {
+            page: "home".into(),
+            block: "h-tg".into(),
+            children: Ok(vec![notion::Block::new(
+                "inside",
+                BlockKind::Paragraph(notion::Text::plain("Inside the toggle")),
+            )]),
+        },
+        0.0,
+    );
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(rt.find("children-loading").is_none());
+    assert!(rt.find("b-inside").is_some(), "then shows them");
+}
+
+/// Toggles read lazily against Notion: `cargo test live_writes -- --ignored`.
+#[test]
+#[ignore = "talks to Notion"]
+fn live_writes_toggles() {
+    use notion::{Client, NewBlock, Place, Text};
+    let c = Client::new(App::token().expect("NOTION_TOKEN"));
+    let host = c
+        .workspace()
+        .expect("the workspace loads")
+        .into_iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(
+            &Parent::Page(host.id.clone()),
+            "title",
+            "Runtion toggle test",
+        )
+        .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
+    let result = (|| -> Result<(), String> {
+        let toggle = c.append(
+            &page.id,
+            &NewBlock::of_kind("toggle", Text::plain("Fold")),
+            None,
+        )?;
+        c.append_at(&toggle.id, &NewBlock::paragraph("Inside"), &Place::End)?;
+        let notion::Body::Page { blocks, .. } = c.open(&page.id, Kind::Page)?.body else {
+            return Err("not a page".into());
+        };
+        assert!(
+            blocks[0].unloaded && blocks[0].children.is_empty(),
+            "not read with the page"
+        );
+        let inside = c.block_children(&toggle.id)?;
+        assert_eq!(inside.len(), 1);
+        assert_eq!(
+            inside[0].kind.text().map(Text::to_plain).as_deref(),
+            Some("Inside")
+        );
+        Ok(())
+    })();
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
+    result.expect("toggles read when opened");
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -2248,6 +2333,7 @@ fn live_writes_block_comments() {
             "Runtion block comment test",
         )
         .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
     let result = (|| -> Result<(), String> {
         let line = c.append(&page.id, &NewBlock::paragraph("A line to talk about"), None)?;
         let made = c.add_comment(&line.id, "On the line", true)?;
@@ -2286,6 +2372,7 @@ fn live_writes_mentions() {
             "Runtion mention test",
         )
         .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
     let people = c.people();
     eprintln!("people: {:?}", people.as_ref().map(Vec::len));
     let result = (|| -> Result<(), String> {
@@ -2359,6 +2446,7 @@ fn live_writes_table() {
             "Runtion table test",
         )
         .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
     let result = (|| -> Result<(), String> {
         let cell = |t: &str| Text::plain(t).to_api();
         let table = c.append_json(
@@ -2406,6 +2494,18 @@ fn live_writes_table() {
     result.expect("table writes land");
 }
 
+/// Takes a live test's page to Notion's trash when the test fails partway, so a failed
+/// assertion doesn't leave it in the workspace.
+struct Scratch<'a>(&'a notion::Client, String);
+
+impl Drop for Scratch<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.0.trash(&self.1, Kind::Page);
+        }
+    }
+}
+
 /// Uploads against Notion: `cargo test live_writes -- --ignored`.
 #[test]
 #[ignore = "talks to Notion"]
@@ -2432,6 +2532,7 @@ fn live_writes_files() {
             "Runtion upload test",
         )
         .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
     let result = (|| -> Result<(), String> {
         for (name, bytes) in [
             ("dot.png", PNG),
@@ -2486,6 +2587,7 @@ fn live_writes_code() {
     let page = c
         .create_page(&Parent::Page(host.id.clone()), "title", "Runtion code test")
         .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
     let result = (|| -> Result<(), String> {
         let code = c.append(
             &page.id,
@@ -2554,6 +2656,7 @@ fn live_writes_schema() {
             "Runtion schema test",
         )
         .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
     let result = (|| -> Result<(), String> {
         let db = c.create_database(
             &page.id,
@@ -2684,6 +2787,7 @@ fn live_writes_round_trip() {
             "Runtion write test",
         )
         .expect("a page is made");
+    let _scratch = Scratch(&c, page.id.clone());
     let result = (|| -> Result<(), String> {
         let h = c.append(&page.id, &NewBlock::from_markdown("# Heading"), None)?;
         let todo = c.append(&page.id, &NewBlock::from_markdown("[] A to-do"), None)?;

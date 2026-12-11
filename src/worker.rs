@@ -145,6 +145,11 @@ pub enum Job {
     },
     /// The workspace's people, to mention.
     People,
+    /// A toggle's blocks, read when it opens.
+    Children {
+        page: String,
+        block: String,
+    },
     /// Which of these blocks have comments, asked one by one and slowly, in the background.
     ScanComments {
         blocks: Vec<String>,
@@ -244,6 +249,11 @@ pub enum Done {
         bytes: Result<Vec<u8>, String>,
     },
     People(Vec<(String, String)>),
+    Children {
+        page: String,
+        block: String,
+        children: Result<Vec<Block>, String>,
+    },
     /// The comments on blocks that have some.
     BlockComments(Vec<(String, Vec<Comment>)>),
     /// A file didn't reach Notion; its block, made while it uploaded, goes.
@@ -630,6 +640,11 @@ impl Worker {
                         post(Done::BlockComments(found));
                     }
                 }
+                Job::Children { page, block } => post(Done::Children {
+                    children: client.block_children(&block),
+                    page,
+                    block,
+                }),
                 Job::People => {
                     if let Ok(people) = client.people() {
                         post(Done::People(people));
@@ -644,10 +659,15 @@ impl Worker {
                     comments: client.comments(&page),
                     page,
                 }),
-                Job::Image { url } => post(Done::Image {
-                    bytes: client.download(&url),
-                    url,
-                }),
+                Job::Image { url } => {
+                    let bytes = match cache::load_image(&token, &url) {
+                        Some(b) => Ok(b),
+                        None => client.download(&url).inspect(|b| {
+                            cache::save_image(&token, &url, b);
+                        }),
+                    };
+                    post(Done::Image { bytes, url });
+                }
                 write => {
                     if let Some(d) = run(&client, &token, write) {
                         post(d);
@@ -819,6 +839,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         | Job::Comments { .. }
         | Job::Inline { .. }
         | Job::People
+        | Job::Children { .. }
         | Job::ScanComments { .. }
         | Job::Image { .. } => None,
     }

@@ -465,4 +465,182 @@ fn live_writes_round_trip() {
     c.trash(&page.id, Kind::Page)
         .expect("the test page goes to the trash");
     result.expect("every write lands");
+
+    // Icons, restore, and properties on a row made in the first database with editable columns.
+    c.restore(&page.id, Kind::Page)
+        .expect("the page comes back from the trash");
+    c.set_icon(&page.id, Kind::Page, Some("🦀"))
+        .expect("the icon is set");
+    c.trash(&page.id, Kind::Page).expect("and goes again");
+    let db = items
+        .iter()
+        .filter(|i| i.kind == Kind::Database)
+        .find_map(|i| match c.open(&i.id, Kind::Database).ok()?.body {
+            notion::Body::Database { columns, .. } if columns.iter().any(|col| col.editable()) => {
+                Some((i.id.clone(), columns))
+            }
+            _ => None,
+        });
+    let Some((db, columns)) = db else {
+        eprintln!("no database with editable columns to try properties on");
+        return;
+    };
+    let title = columns
+        .iter()
+        .find(|col| col.kind == "title")
+        .map(|col| col.name.clone())
+        .unwrap_or_default();
+    let row = c
+        .create_page(&Parent::Database(db), &title, "Runtion property test")
+        .expect("a row is made");
+    let props = (|| -> Result<Vec<String>, String> {
+        let mut done = Vec::new();
+        for col in columns.iter().filter(|col| col.editable()) {
+            let value = match col.kind.as_str() {
+                "checkbox" => notion::PropValue::Check(true),
+                "select" | "status" => {
+                    notion::PropValue::Choose(col.options.first().map(|o| o.0.clone()))
+                }
+                "multi_select" => notion::PropValue::Many(
+                    col.options.iter().take(1).map(|o| o.0.clone()).collect(),
+                ),
+                "date" => notion::PropValue::Text("2026-12-24".into()),
+                "number" => notion::PropValue::Text("42".into()),
+                "url" => notion::PropValue::Text("https://example.com".into()),
+                "email" => notion::PropValue::Text("test@example.com".into()),
+                "phone_number" => notion::PropValue::Text("+45 12 34 56 78".into()),
+                _ => notion::PropValue::Text("Written by the test".into()),
+            };
+            if matches!(&value, notion::PropValue::Choose(None)) {
+                continue;
+            }
+            c.set_prop(&row.id, &col.name, &col.kind, &value)?;
+            done.push(format!("{} ({})", col.name, col.kind));
+        }
+        Ok(done)
+    })();
+    c.trash(&row.id, Kind::Page)
+        .expect("the test row goes to the trash");
+    eprintln!(
+        "properties written: {:?}",
+        props.expect("every property write lands")
+    );
+}
+
+#[test]
+fn row_properties_change_in_place_and_in_the_table() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "row-r4");
+    tap(&mut rt, "choose-Status");
+    assert_eq!(rt.state.menu, Some(MenuAt::Prop("Status".into())));
+    tap(&mut rt, "opt-Done");
+    let row_cell =
+        |rt: &Runtime<App>, ci: usize| match rt.state.docs.get("roadmap").map(|d| &d.body) {
+            Some(notion::Body::Database { rows, .. }) => rows
+                .iter()
+                .find(|r| r.id == "r4")
+                .and_then(|r| r.cells.get(ci))
+                .cloned()
+                .expect("the row"),
+            _ => panic!("roadmap is loaded"),
+        };
+    assert_eq!(
+        row_cell(&rt, 1).text,
+        "Done",
+        "the table shows the new status"
+    );
+    assert_eq!(row_cell(&rt, 1).tint, Some(notion::Tint::Green));
+
+    tap(&mut rt, "toggle-Shipped");
+    assert_eq!(row_cell(&rt, 4).check, Some(true));
+
+    tap(&mut rt, "edit-Due");
+    assert!(rt.state.prop_edit.is_some());
+    rt.paste("2027-02-01");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(row_cell(&rt, 3).text, "Feb 1, 2027");
+}
+
+#[test]
+fn a_bad_date_is_refused_with_a_reason() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "row-r5");
+    tap(&mut rt, "edit-Due");
+    rt.paste("next friday");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert!(
+        rt.state
+            .notice
+            .as_ref()
+            .is_some_and(|(m, _)| m.contains("YYYY-MM-DD"))
+    );
+}
+
+#[test]
+fn table_checkboxes_tick_without_opening_the_row() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "row-r2/c4/tick");
+    assert_eq!(rt.state.current.as_deref(), Some("roadmap"));
+    let on = match rt.state.docs.get("roadmap").map(|d| &d.body) {
+        Some(notion::Body::Database { rows, .. }) => rows
+            .iter()
+            .find(|r| r.id == "r2")
+            .and_then(|r| r.cells[4].check),
+        _ => None,
+    };
+    assert_eq!(on, Some(true));
+}
+
+#[test]
+fn the_board_groups_rows_by_status() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    rt.state.db.board = true;
+    tap(&mut rt, "db-filter-input");
+    settle(&mut rt);
+    assert!(rt.find("lane-In progress").is_some());
+    assert!(rt.find("lane-Done/card-r1").is_some());
+    tap(&mut rt, "card-r3");
+    assert_eq!(rt.state.current.as_deref(), Some("r3"));
+}
+
+#[test]
+fn the_icon_picker_sets_and_removes_the_icon() {
+    let mut rt = runtime();
+    tap(&mut rt, "doc-icon");
+    assert_eq!(rt.state.menu, Some(MenuAt::Icon));
+    tap(&mut rt, "emoji-🦀");
+    assert_eq!(
+        rt.state.item("home").map(|i| i.icon.clone()),
+        Some(notion::Icon::Emoji("🦀".into()))
+    );
+    tap(&mut rt, "doc-icon");
+    tap(&mut rt, "remove-icon");
+    assert_eq!(
+        rt.state.docs.get("home").map(|d| d.icon.clone()),
+        Some(notion::Icon::None)
+    );
+    assert!(rt.find("add-icon").is_some());
+}
+
+#[test]
+fn undo_brings_a_trashed_page_back() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-trip");
+    tap(&mut rt, "more");
+    tap(&mut rt, "page-trash");
+    tap(&mut rt, "trash-confirm");
+    assert!(rt.state.item("trip").is_none());
+    tap(&mut rt, "undo");
+    assert!(rt.state.item("trip").is_some());
+    assert!(
+        rt.state.item("trip-packing").is_some(),
+        "its sub-pages come back too"
+    );
+    assert_eq!(rt.state.current.as_deref(), Some("trip"));
 }

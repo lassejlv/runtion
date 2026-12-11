@@ -645,7 +645,18 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
                     let _ = &c;
                     s.reload();
                 }),
+        );
+    let has_cover = s.docs.get(&cur).is_some_and(|d| d.cover.is_some());
+    let menu = if has_cover {
+        menu.item(
+            MenuItem::new("Remove cover")
+                .key("page-cover")
+                .on_select(|s: &mut App| s.remove_cover()),
         )
+    } else {
+        menu
+    };
+    let menu = menu
         .separator()
         .item(
             MenuItem::new("Move to trash")
@@ -677,7 +688,7 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     let body = match (doc, &s.load, &s.sync) {
         (Some(d), _, _) => match &d.body {
             Body::Page { .. } => crate::blocks::page(s, d, look, layer),
-            Body::Database { .. } => crate::database::database(s, d, look),
+            Body::Database { .. } => crate::database::database(s, d, look, layer),
         },
         (None, Load::Failed(e), _) => problem(e, look),
         (None, _, Sync::Failed(e)) => problem(e, look),
@@ -691,6 +702,34 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         ),
     };
     let mut panel = col().key("panel").w_full().h_full().min_h(0.0).child(body);
+    if let Some(t) = &s.trashed {
+        panel = panel.child(
+            row()
+                .key("undo-trash")
+                .w_full()
+                .px(24.0)
+                .py(6.0)
+                .gap(8.0)
+                .center_y()
+                .border_sides([1.0, 0.0, 0.0, 0.0], look.line())
+                .child(icon(&icons::TRASH, 14.0).color(look.muted()))
+                .child(
+                    text(format!("Moved “{}” to the trash", t.title))
+                        .font(k.ty.ui)
+                        .color(look.muted())
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(
+                    Button::new("Undo")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut App| s.undo_trash())
+                        .build(k)
+                        .key("undo"),
+                ),
+        );
+    }
     if let Some((msg, _)) = &s.notice {
         panel = panel.child(
             row()
@@ -921,7 +960,7 @@ fn trash_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .child(
             Button::new("Move to trash")
                 .variant(ButtonVariant::Contrast)
-                .on_press(|s: &mut App| s.trash())
+                .on_press(|s: &mut App, tx: &mut Tx| s.trash(tx.clock()))
                 .build(&danger_kit(look))
                 .key("trash-confirm"),
         );

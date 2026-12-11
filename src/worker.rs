@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use rune::Waker;
 
 use crate::cache;
-use crate::notion::{Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent};
+use crate::notion::{Block, Client, Comment, Doc, Item, Kind, NewBlock, Parent, PropValue};
 
 pub enum Job {
     Sync,
@@ -53,6 +53,25 @@ pub enum Job {
         title: String,
     },
     Trash {
+        id: String,
+        kind: Kind,
+    },
+    Restore {
+        id: String,
+        kind: Kind,
+    },
+    SetProp {
+        page: String,
+        name: String,
+        kind: String,
+        value: PropValue,
+    },
+    SetIcon {
+        id: String,
+        kind: Kind,
+        emoji: Option<String>,
+    },
+    RemoveCover {
         id: String,
         kind: Kind,
     },
@@ -142,6 +161,10 @@ impl Job {
                 | Job::CreatePage { .. }
                 | Job::Rename { .. }
                 | Job::Trash { .. }
+                | Job::Restore { .. }
+                | Job::SetProp { .. }
+                | Job::SetIcon { .. }
+                | Job::RemoveCover { .. }
                 | Job::AddComment { .. }
         )
     }
@@ -212,6 +235,24 @@ impl Job {
                 title,
             },
             Job::Trash { id, kind } => Job::Trash { id: r(id), kind },
+            Job::Restore { id, kind } => Job::Restore { id: r(id), kind },
+            Job::SetProp {
+                page,
+                name,
+                kind,
+                value,
+            } => Job::SetProp {
+                page: r(page),
+                name,
+                kind,
+                value,
+            },
+            Job::SetIcon { id, kind, emoji } => Job::SetIcon {
+                id: r(id),
+                kind,
+                emoji,
+            },
+            Job::RemoveCover { id, kind } => Job::RemoveCover { id: r(id), kind },
             Job::AddComment { page, text, temp } => Job::AddComment {
                 page: r(page),
                 text,
@@ -394,6 +435,21 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             }
             Err(e) => failed(e),
         },
+        Job::Restore { id, kind } => client.restore(&id, kind).err().and_then(failed),
+        Job::SetProp {
+            page,
+            name,
+            kind,
+            value,
+        } => client
+            .set_prop(&page, &name, &kind, &value)
+            .err()
+            .and_then(failed),
+        Job::SetIcon { id, kind, emoji } => client
+            .set_icon(&id, kind, emoji.as_deref())
+            .err()
+            .and_then(failed),
+        Job::RemoveCover { id, kind } => client.remove_cover(&id, kind).err().and_then(failed),
         Job::AddComment { page, text, temp } => Some(Done::Commented {
             comment: client.add_comment(&page, &text),
             page,

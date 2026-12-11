@@ -393,6 +393,50 @@ fn title_case(s: &str) -> String {
 pub struct Column {
     pub name: String,
     pub kind: String,
+    /// A select, status or multi-select column's choices, in Notion's order.
+    #[serde(default)]
+    pub options: Vec<(String, Option<Tint>)>,
+}
+
+impl Column {
+    fn parse(name: &str, v: &Value) -> Column {
+        let kind = v["type"].as_str().unwrap_or_default().to_owned();
+        let options = v[kind.as_str()]["options"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|o| {
+                        Some((
+                            o["name"].as_str()?.to_owned(),
+                            o["color"].as_str().and_then(Tint::parse).map(|(t, _)| t),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Column {
+            name: name.to_owned(),
+            kind,
+            options,
+        }
+    }
+
+    /// Whether the app can change this property's value.
+    pub fn editable(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "checkbox"
+                | "select"
+                | "status"
+                | "multi_select"
+                | "rich_text"
+                | "number"
+                | "url"
+                | "email"
+                | "phone_number"
+                | "date"
+        )
+    }
 }
 
 /// One property value as the app shows it: text, the colour of a select or status, or a tick.
@@ -401,6 +445,15 @@ pub struct Cell {
     pub text: String,
     pub tint: Option<Tint>,
     pub check: Option<bool>,
+    /// The property type, as the API names it.
+    #[serde(default)]
+    pub kind: String,
+    /// A multi-select's chosen names, or a select's or status's one.
+    #[serde(default)]
+    pub chosen: Vec<String>,
+    /// The value as it's typed to edit it: an ISO date, a plain number.
+    #[serde(default)]
+    pub raw: String,
 }
 
 impl Cell {
@@ -451,6 +504,9 @@ pub struct Doc {
     /// The name of the title property: "title" for plain pages, the database's for rows.
     #[serde(default = "title_prop")]
     pub title_prop: String,
+    /// For a database row: its database's columns, for editing the row's properties.
+    #[serde(default)]
+    pub schema: Vec<Column>,
     pub body: Body,
 }
 
@@ -548,23 +604,131 @@ fn prop_cell(p: &Value) -> Cell {
     let ty = p["type"].as_str().unwrap_or_default();
     let v = &p[ty];
     let tint = |o: &Value| o["color"].as_str().and_then(Tint::parse).map(|(t, _)| t);
+    let names = |a: &Value| {
+        a.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x["name"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let base = Cell {
+        text: prop_text(p),
+        kind: ty.to_owned(),
+        ..Cell::default()
+    };
     match ty {
         "select" | "status" => Cell {
-            text: prop_text(p),
             tint: tint(v),
-            check: None,
+            chosen: v["name"]
+                .as_str()
+                .map(|n| vec![n.to_owned()])
+                .unwrap_or_default(),
+            ..base
         },
         "multi_select" => Cell {
-            text: prop_text(p),
             tint: v.as_array().and_then(|a| a.first()).and_then(tint),
-            check: None,
+            chosen: names(v),
+            ..base
         },
         "checkbox" => Cell {
             text: String::new(),
-            tint: None,
             check: v.as_bool(),
+            ..base
         },
-        _ => Cell::text(prop_text(p)),
+        "date" => Cell {
+            raw: v["start"]
+                .as_str()
+                .map(|d| d.get(..10).unwrap_or(d).to_owned())
+                .unwrap_or_default(),
+            ..base
+        },
+        "number" => Cell {
+            raw: v.as_f64().map(fmt_number).unwrap_or_default(),
+            ..base
+        },
+        "rich_text" | "url" | "email" | "phone_number" => Cell {
+            raw: base.text.clone(),
+            ..base
+        },
+        _ => base,
+    }
+}
+
+/// A new value for a property, as the app's controls make it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PropValue {
+    Check(bool),
+    Choose(Option<String>),
+    Many(Vec<String>),
+    Text(String),
+}
+
+impl PropValue {
+    /// The JSON Notion takes for a property of type `kind`.
+    pub fn to_json(&self, kind: &str) -> Result<Value, String> {
+        let empty = |s: &str| s.trim().is_empty();
+        Ok(match (kind, self) {
+            ("checkbox", PropValue::Check(b)) => json!({ "checkbox": b }),
+            ("select" | "status", PropValue::Choose(None)) => json!({ kind: null }),
+            ("select" | "status", PropValue::Choose(Some(n))) => json!({ kind: { "name": n } }),
+            ("multi_select", PropValue::Many(v)) => {
+                json!({ "multi_select": v.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>() })
+            }
+            ("rich_text", PropValue::Text(t)) => json!({ "rich_text": rich(t) }),
+            ("number", PropValue::Text(t)) if empty(t) => json!({ "number": null }),
+            ("number", PropValue::Text(t)) => {
+                json!({ "number": t.trim().replace(',', ".").parse::<f64>().map_err(|_| format!("“{t}” isn't a number."))? })
+            }
+            ("url" | "email" | "phone_number", PropValue::Text(t)) if empty(t) => {
+                json!({ kind: null })
+            }
+            ("url" | "email" | "phone_number", PropValue::Text(t)) => json!({ kind: t.trim() }),
+            ("date", PropValue::Text(t)) if empty(t) => json!({ "date": null }),
+            ("date", PropValue::Text(t)) => {
+                let d = t.trim();
+                let ok = d.len() == 10
+                    && d.chars().enumerate().all(|(i, c)| {
+                        if i == 4 || i == 7 {
+                            c == '-'
+                        } else {
+                            c.is_ascii_digit()
+                        }
+                    });
+                if !ok {
+                    return Err(format!("Write the date as YYYY-MM-DD, not “{d}”."));
+                }
+                json!({ "date": { "start": d } })
+            }
+            _ => return Err(format!("Runtion can't change a {kind} property.")),
+        })
+    }
+
+    /// The cell the app shows until Notion answers.
+    pub fn apply(&self, cell: &mut Cell, options: &[(String, Option<Tint>)]) {
+        let tint_of = |n: &str| options.iter().find(|(o, _)| o == n).and_then(|(_, t)| *t);
+        match self {
+            PropValue::Check(b) => cell.check = Some(*b),
+            PropValue::Choose(n) => {
+                cell.chosen = n.iter().cloned().collect();
+                cell.text = n.clone().unwrap_or_default();
+                cell.tint = n.as_deref().and_then(tint_of);
+            }
+            PropValue::Many(v) => {
+                cell.chosen.clone_from(v);
+                cell.text = v.join(", ");
+                cell.tint = v.first().and_then(|n| tint_of(n));
+            }
+            PropValue::Text(t) => {
+                cell.raw = t.trim().to_owned();
+                cell.text = if cell.kind == "date" && !t.trim().is_empty() {
+                    pretty_date(t.trim())
+                } else {
+                    t.trim().to_owned()
+                };
+            }
+        }
     }
 }
 
@@ -837,6 +1001,18 @@ impl Client {
             .as_object()
             .and_then(|m| m.iter().find(|(_, v)| v["type"] == "title"))
             .map_or_else(title_prop, |(k, _)| k.clone());
+        let schema = match p["parent"]["database_id"].as_str() {
+            Some(db) => self
+                .send("GET", &format!("databases/{db}"), None)
+                .ok()
+                .and_then(|d| {
+                    d["properties"]
+                        .as_object()
+                        .map(|m| m.iter().map(|(n, v)| Column::parse(n, v)).collect())
+                })
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
         Ok(Doc {
             id: id.to_owned(),
             title: title_of(&p["properties"]),
@@ -844,6 +1020,7 @@ impl Client {
             url: p["url"].as_str().unwrap_or_default().to_owned(),
             cover: cover_url(&p["cover"]),
             title_prop,
+            schema,
             body: Body::Page {
                 props,
                 blocks: self.children(id, 0)?,
@@ -855,14 +1032,7 @@ impl Client {
         let d = self.send("GET", &format!("databases/{id}"), None)?;
         let mut columns: Vec<Column> = d["properties"]
             .as_object()
-            .map(|m| {
-                m.iter()
-                    .map(|(name, v)| Column {
-                        name: name.clone(),
-                        kind: v["type"].as_str().unwrap_or_default().to_owned(),
-                    })
-                    .collect()
-            })
+            .map(|m| m.iter().map(|(name, v)| Column::parse(name, v)).collect())
             .unwrap_or_default();
         columns.sort_by_key(|c| (c.kind != "title", c.name.to_lowercase()));
         let mut rows = Vec::new();
@@ -894,6 +1064,7 @@ impl Client {
             url: d["url"].as_str().unwrap_or_default().to_owned(),
             cover: cover_url(&d["cover"]),
             title_prop: title_prop(),
+            schema: Vec::new(),
             body: Body::Database { columns, rows },
         })
     }
@@ -994,6 +1165,73 @@ impl Client {
         };
         self.send("PATCH", &path, Some(json!({ "archived": true })))
             .map(drop)
+    }
+
+    pub fn set_prop(
+        &self,
+        page: &str,
+        name: &str,
+        kind: &str,
+        value: &PropValue,
+    ) -> Result<(), String> {
+        let v = value.to_json(kind)?;
+        self.send(
+            "PATCH",
+            &format!("pages/{page}"),
+            Some(json!({ "properties": { name: v } })),
+        )
+        .map(drop)
+    }
+
+    /// Sets or clears a page's or database's emoji icon.
+    pub fn set_icon(&self, id: &str, kind: Kind, emoji: Option<&str>) -> Result<(), String> {
+        let icon = emoji.map_or(Value::Null, |e| json!({ "type": "emoji", "emoji": e }));
+        self.send(
+            "PATCH",
+            &format!(
+                "{}/{id}",
+                if kind == Kind::Database {
+                    "databases"
+                } else {
+                    "pages"
+                }
+            ),
+            Some(json!({ "icon": icon })),
+        )
+        .map(drop)
+    }
+
+    pub fn remove_cover(&self, id: &str, kind: Kind) -> Result<(), String> {
+        self.send(
+            "PATCH",
+            &format!(
+                "{}/{id}",
+                if kind == Kind::Database {
+                    "databases"
+                } else {
+                    "pages"
+                }
+            ),
+            Some(json!({ "cover": null })),
+        )
+        .map(drop)
+    }
+
+    /// Takes a page back out of the trash.
+    pub fn restore(&self, id: &str, kind: Kind) -> Result<(), String> {
+        self.send(
+            "PATCH",
+            &format!(
+                "{}/{id}",
+                if kind == Kind::Database {
+                    "databases"
+                } else {
+                    "pages"
+                }
+            ),
+            Some(json!({ "archived": false })),
+        )
+        .map(drop)
     }
 
     pub fn comments(&self, page: &str) -> Result<Vec<Comment>, String> {
@@ -1271,6 +1509,32 @@ mod tests {
         assert_eq!(v["type"], "to_do");
         assert_eq!(v["to_do"]["checked"], false);
         assert_eq!(v["to_do"]["rich_text"][0]["text"]["content"], "Ship");
+    }
+
+    #[test]
+    fn property_values_serialise_by_type() {
+        assert_eq!(
+            PropValue::Check(true).to_json("checkbox"),
+            Ok(json!({ "checkbox": true }))
+        );
+        assert_eq!(
+            PropValue::Choose(Some("Done".into())).to_json("status"),
+            Ok(json!({ "status": { "name": "Done" } }))
+        );
+        assert_eq!(
+            PropValue::Choose(None).to_json("select"),
+            Ok(json!({ "select": null }))
+        );
+        assert_eq!(
+            PropValue::Text("3,5".into()).to_json("number"),
+            Ok(json!({ "number": 3.5 }))
+        );
+        assert_eq!(
+            PropValue::Text("2026-12-24".into()).to_json("date"),
+            Ok(json!({ "date": { "start": "2026-12-24" } }))
+        );
+        assert!(PropValue::Text("24/12".into()).to_json("date").is_err());
+        assert!(PropValue::Text("x".into()).to_json("formula").is_err());
     }
 
     #[test]

@@ -4,11 +4,12 @@ use rune::text::{Link, Span};
 use rune::tok::TextStyle;
 use rune::{Color, Cursor, El, SurfaceFit, Tx, col, el, icon, rich, row, spacer, text, text_input};
 use rune_kit::{
-    Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, Placement, Spinner, context_menu,
+    Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem, Placement, Popover,
+    Spinner, context_menu,
 };
 
 use crate::icons;
-use crate::notion::{Block, BlockKind, Body, Doc, Icon as PageIcon, Kind, Text};
+use crate::notion::{Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text};
 use crate::view::{Look, block_menu_items, page_icon, reading_column_with};
 use crate::{App, MenuAt};
 
@@ -23,7 +24,7 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .key(format!("doc-{}", d.id))
         .w_full()
         .gap(2.0)
-        .child(header(s, d, Kind::Page, look));
+        .child(header(s, d, Kind::Page, look, layer));
     if !props.is_empty() {
         let mut list = col()
             .key("props")
@@ -33,11 +34,12 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             .mb(10.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], look.line());
         for (name, value) in props {
+            let column = d.schema.iter().find(|c| &c.name == name);
             list = list.child(
                 row()
                     .key(format!("prop-{name}"))
                     .w_full()
-                    .h(32.0)
+                    .h(34.0)
                     .gap(12.0)
                     .center_y()
                     .child(
@@ -48,7 +50,15 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                             .w(160.0)
                             .shrink_by(0.0),
                     )
-                    .child(row().grow(1.0).min_w(0.0).child(cell(value, look))),
+                    .child(
+                        row()
+                            .key("value")
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .h_full()
+                            .center_y()
+                            .child(prop_value(s, name, value, column, look, layer)),
+                    ),
             );
         }
         c = c.child(list);
@@ -145,15 +155,100 @@ pub fn cell(value: &crate::notion::Cell, look: &Look) -> El {
     }
 }
 
-fn header(s: &App, d: &Doc, kind: Kind, look: &Look) -> El {
+/// Emoji the icon picker offers.
+const EMOJI: [&str; 48] = [
+    "📄", "📝", "📓", "📚", "📌", "📎", "🗂️", "🗓️", "✅", "☑️", "⭐", "🔥", "💡", "🎯", "🚀", "🧠",
+    "🛠️", "⚙️", "🔒", "🔑", "💬", "📣", "📈", "💰", "🏠", "🏡", "🏢", "🎓", "🧪", "🎨", "🎵", "🎮",
+    "📷", "✈️", "🚘", "🌍", "🌱", "🍝", "☕", "🍰", "❤️", "😀", "😎", "🤖", "👋", "🐛", "🧩", "🦀",
+];
+
+fn header(s: &App, d: &Doc, kind: Kind, look: &Look, layer: &mut Vec<El>) -> El {
+    let k = &look.k;
     let mut h = col().key("doc-header").w_full().gap(10.0).pb(10.0);
-    if let PageIcon::Emoji(_) = d.icon {
-        h = h.child(
+    let open = s.menu == Some(MenuAt::Icon);
+    let trigger = match &d.icon {
+        PageIcon::Emoji(_) => row()
+            .key("doc-icon")
+            .radius(10.0)
+            .padding(2.0)
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Change icon")
+            .child(page_icon(&d.icon, kind, 44.0, look))
+            .on_press(move |s: &mut App| s.menu = if open { None } else { Some(MenuAt::Icon) }),
+        PageIcon::None => row()
+            .key("add-icon")
+            .h(26.0)
+            .px(6.0)
+            .ml(-6.0)
+            .gap(6.0)
+            .radius(8.0)
+            .center_y()
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Add icon")
+            .child(
+                text("Add icon")
+                    .font(look.style(13.0, 18.0, 400.0))
+                    .color(look.faint()),
+            )
+            .on_press(move |s: &mut App| s.menu = if open { None } else { Some(MenuAt::Icon) }),
+    };
+    let mut grid = col().key("emoji-grid").gap(2.0);
+    for chunk in EMOJI.chunks(8) {
+        let mut line = row().gap(2.0);
+        for e in chunk {
+            let e = *e;
+            line = line.child(
+                row()
+                    .key(format!("emoji-{e}"))
+                    .size(34.0, 34.0)
+                    .radius(8.0)
+                    .center()
+                    .hover_fill(look.wash())
+                    .cursor(Cursor::Pointer)
+                    .role("button")
+                    .label(e)
+                    .child(text(e).font(look.style(20.0, 24.0, 400.0)))
+                    .on_press(move |s: &mut App| s.set_icon(Some(e))),
+            );
+        }
+        grid = grid.child(line);
+    }
+    let mut picker = col().w_full().gap(8.0).child(grid);
+    if d.icon != PageIcon::None {
+        picker = picker.child(
             row()
-                .key("doc-icon")
-                .child(page_icon(&d.icon, kind, 44.0, look)),
+                .key("remove-icon")
+                .w_full()
+                .h(30.0)
+                .px(8.0)
+                .radius(8.0)
+                .center_y()
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("Remove icon")
+                .child(
+                    text("Remove icon")
+                        .font(look.style(13.0, 18.0, 400.0))
+                        .color(look.muted()),
+                )
+                .on_press(|s: &mut App| s.set_icon(None)),
         );
     }
+    let icon_el = Popover::new("icon-picker")
+        .label("Page icon")
+        .trigger(trigger)
+        .open(open)
+        .placement(Placement::BottomStart)
+        .padding(8.0)
+        .child(picker)
+        .on_close(|s: &mut App| s.menu = None)
+        .build(k, layer);
+    h = h.child(row().child(icon_el));
     let style = look.style(32.0, 40.0, 500.0);
     if let Some(edit) = &s.title_edit {
         return h.child(
@@ -188,8 +283,164 @@ fn header(s: &App, d: &Doc, kind: Kind, look: &Look) -> El {
     )
 }
 
-pub fn database_header(s: &App, d: &Doc, look: &Look) -> El {
-    header(s, d, Kind::Database, look)
+/// A row page's property value, changeable in place when Notion allows it: a tick, a menu of
+/// choices, or a field to type in.
+fn prop_value(
+    s: &App,
+    name: &str,
+    value: &crate::notion::Cell,
+    column: Option<&Column>,
+    look: &Look,
+    layer: &mut Vec<El>,
+) -> El {
+    let Some(col) = column.filter(|c| c.editable()) else {
+        return cell(value, look);
+    };
+    let shown = cell(value, look);
+    let n = name.to_owned();
+    match col.kind.as_str() {
+        "checkbox" => {
+            let on = value.check.unwrap_or(false);
+            row()
+                .key(format!("toggle-{name}"))
+                .h(28.0)
+                .px(6.0)
+                .ml(-6.0)
+                .radius(8.0)
+                .center_y()
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("checkbox")
+                .checked(on)
+                .label(name.to_owned())
+                .child(shown)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.set_prop(&n, PropValue::Check(!on), tx.clock())
+                })
+        }
+        "select" | "status" | "multi_select" => {
+            let open = s.menu == Some(MenuAt::Prop(name.to_owned()));
+            let m = n.clone();
+            let trigger = row()
+                .key(format!("choose-{name}"))
+                .h(28.0)
+                .px(6.0)
+                .ml(-6.0)
+                .radius(8.0)
+                .center_y()
+                .min_w(0.0)
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(format!(
+                    "{name}: {}",
+                    if value.text.is_empty() {
+                        "Empty"
+                    } else {
+                        value.text.as_str()
+                    }
+                ))
+                .child(shown)
+                .on_press(move |s: &mut App| {
+                    s.menu = if open {
+                        None
+                    } else {
+                        Some(MenuAt::Prop(m.clone()))
+                    }
+                });
+            let multi = col.kind == "multi_select";
+            let mut menu = Menu::new(format!("prop-menu-{name}"))
+                .label(name.to_owned())
+                .trigger(trigger)
+                .open(open)
+                .placement(Placement::BottomStart)
+                .min_width(200.0)
+                .on_close(|s: &mut App| s.menu = None);
+            for (opt, tint) in &col.options {
+                let chosen = value.chosen.contains(opt);
+                let (n, o, current) = (n.clone(), opt.clone(), value.chosen.clone());
+                let dot = row()
+                    .size(10.0, 10.0)
+                    .radius(5.0)
+                    .fill(tint.map_or(look.faint(), |t| look.tint(t)));
+                menu = menu.item(
+                    MenuItem::new(opt.clone())
+                        .key(format!("opt-{opt}"))
+                        .lead(dot)
+                        .checked(chosen)
+                        .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                            let v = if multi {
+                                let mut next = current.clone();
+                                if chosen {
+                                    next.retain(|x| *x != o);
+                                } else {
+                                    next.push(o.clone());
+                                }
+                                PropValue::Many(next)
+                            } else {
+                                PropValue::Choose(Some(o.clone()))
+                            };
+                            s.set_prop(&n, v, tx.clock());
+                        }),
+                );
+            }
+            if !value.chosen.is_empty() && col.kind != "status" {
+                let n = n.clone();
+                menu = menu
+                    .separator()
+                    .item(MenuItem::new("Clear").key("opt-clear").on_select_tx(
+                        move |s: &mut App, tx: &mut Tx| {
+                            let v = if multi {
+                                PropValue::Many(Vec::new())
+                            } else {
+                                PropValue::Choose(None)
+                            };
+                            s.set_prop(&n, v, tx.clock());
+                        },
+                    ));
+            }
+            menu.build(&look.k, layer)
+        }
+        _ => {
+            if let Some((_, edit)) = s.prop_edit.as_ref().filter(|(p, _)| p == name) {
+                let hint = match col.kind.as_str() {
+                    "date" => "YYYY-MM-DD",
+                    "number" => "A number",
+                    _ => "Empty",
+                };
+                return text_input(edit, look.style(14.0, 20.0, 400.0))
+                    .key("prop-editor")
+                    .w_full()
+                    .single_line()
+                    .color(look.text())
+                    .caret(look.fg(1.0), look.fg(0.18))
+                    .placeholder(hint, look.faint())
+                    .label(name.to_owned())
+                    .on_edit_opt(|s: &mut App| s.prop_edit.as_mut().map(|(_, e)| e))
+                    .on_submit(|s: &mut App, tx: &mut Tx| s.commit_prop_edit(tx.clock()))
+                    .on_escape(|s: &mut App, _: &mut Tx| s.prop_edit = None);
+            }
+            row()
+                .key(format!("edit-{name}"))
+                .w_full()
+                .h(28.0)
+                .px(6.0)
+                .ml(-6.0)
+                .radius(8.0)
+                .center_y()
+                .min_w(0.0)
+                .hover_fill(look.wash())
+                .cursor(Cursor::Text)
+                .role("button")
+                .label(format!("Edit {name}"))
+                .child(shown)
+                .on_press(move |s: &mut App, tx: &mut Tx| s.start_prop_edit(&n, tx))
+        }
+    }
+}
+
+pub fn database_header(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
+    header(s, d, Kind::Database, look, layer)
 }
 
 fn draft(s: &App, look: &Look, empty_page: bool) -> El {

@@ -43,7 +43,9 @@ Hover a block and use the **⋯** handle on its left, or right-click it:
 
 - **New page**: Ctrl N (⌘N on macOS) makes an untitled page inside the one you're on, with its title ready to type. On a database it adds a row. You can also right-click a page in the sidebar → **New page inside**.
 - **Rename**: click the title, type, press Return.
-- **Move to trash**: **⋯** → **Move to trash**, or right-click it in the sidebar. Runtion asks first. Pages inside it go too, and Notion keeps them in its trash for 30 days.
+- **Icon**: click the page's icon, or **Add icon** above a title without one, and pick an emoji. **Remove icon** is at the bottom of the picker.
+- **Cover**: **⋯** → **Remove cover**. Covers you set in Notion show across the top of the page.
+- **Move to trash**: **⋯** → **Move to trash**, or right-click it in the sidebar. Runtion asks first. Pages inside it go too. For a few seconds afterwards **Undo** at the bottom of the window brings them back, and Notion keeps them in its trash for 30 days.
 - **Copy link** and **Open in Notion** are in the same menus.
 
 ## Comments

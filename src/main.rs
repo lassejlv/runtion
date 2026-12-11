@@ -30,7 +30,7 @@ use rune::{
 };
 use rune_kit::shell::{self, PaneState};
 
-use notion::{Block, BlockKind, Body, Comment, Doc, Item, Kind, NewBlock, Parent};
+use notion::{Block, BlockKind, Body, Comment, Doc, Item, Kind, NewBlock, Parent, PropValue};
 use worker::{Done, Job, Worker};
 
 static SEARCH: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+k").expect("chord"));
@@ -104,6 +104,10 @@ pub enum MenuAt {
     Block(String, PointerPress),
     /// A block's menu from its hover handle.
     Handle(String),
+    /// The choices of a select, status or multi-select property.
+    Prop(String),
+    /// The emoji picker for the page's icon.
+    Icon,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,9 +119,18 @@ pub enum Comments {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DbView {
+    pub board: bool,
     pub filter: String,
     /// Column index and ascending.
     pub sort: Option<(usize, bool)>,
+}
+
+pub struct Trashed {
+    pub id: String,
+    pub kind: Kind,
+    pub title: String,
+    pub items: Vec<Item>,
+    pub until: f64,
 }
 
 pub struct App {
@@ -147,6 +160,10 @@ pub struct App {
     pub hover_block: Option<String>,
     pub title_edit: Option<TextEdit>,
     pub confirm_trash: Option<String>,
+    /// The page just moved to the trash, for Undo, until the time stored with it.
+    pub trashed: Option<Trashed>,
+    /// A property being typed into: its name and the draft.
+    pub prop_edit: Option<(String, TextEdit)>,
     pub comments: HashMap<String, Comments>,
     pub comment_draft: TextEdit,
     pub db: DbView,
@@ -191,6 +208,8 @@ impl App {
             hover_block: None,
             title_edit: None,
             confirm_trash: None,
+            trashed: None,
+            prop_edit: None,
             comments: HashMap::new(),
             comment_draft: TextEdit::new(""),
             db: DbView::default(),
@@ -333,6 +352,7 @@ impl App {
         }
         self.commit_edit();
         self.commit_title();
+        self.prop_edit = None;
         if record {
             if let Some(cur) = self.current.take() {
                 self.back.push(cur);
@@ -381,6 +401,7 @@ impl App {
                 url: i.url.clone(),
                 cover: None,
                 title_prop: "title".into(),
+                schema: Vec::new(),
                 body: Body::Page {
                     props: Vec::new(),
                     blocks: Vec::new(),
@@ -731,16 +752,34 @@ impl App {
 
     pub fn new_page_in(&mut self, parent: Parent, tx: &mut Tx) {
         self.menu = None;
-        let title_prop = match &parent {
+        let schema: Vec<notion::Column> = match &parent {
             Parent::Database(db) => match self.docs.get(db).map(|d| &d.body) {
-                Some(Body::Database { columns, .. }) => columns
-                    .iter()
-                    .find(|c| c.kind == "title")
-                    .map_or("Name".to_owned(), |c| c.name.clone()),
-                _ => "Name".to_owned(),
+                Some(Body::Database { columns, .. }) => columns.clone(),
+                _ => Vec::new(),
             },
+            _ => Vec::new(),
+        };
+        let title_prop = match &parent {
+            Parent::Database(_) => schema
+                .iter()
+                .find(|c| c.kind == "title")
+                .map_or("Name".to_owned(), |c| c.name.clone()),
             _ => "title".to_owned(),
         };
+        let props: Vec<(String, notion::Cell)> = schema
+            .iter()
+            .filter(|c| c.kind != "title")
+            .map(|c| {
+                (
+                    c.name.clone(),
+                    notion::Cell {
+                        kind: c.kind.clone(),
+                        check: (c.kind == "checkbox").then_some(false),
+                        ..notion::Cell::default()
+                    },
+                )
+            })
+            .collect();
         let temp = self.next_temp();
         let item = Item {
             id: temp.clone(),
@@ -759,7 +798,14 @@ impl App {
                 id: temp.clone(),
                 title: String::new(),
                 icon: notion::Icon::None,
-                cells: vec![notion::Cell::default(); columns.len()],
+                cells: columns
+                    .iter()
+                    .map(|c| notion::Cell {
+                        kind: c.kind.clone(),
+                        check: (c.kind == "checkbox").then_some(false),
+                        ..notion::Cell::default()
+                    })
+                    .collect(),
             });
         }
         if let Parent::Page(p) = &parent {
@@ -774,8 +820,9 @@ impl App {
                 url: String::new(),
                 cover: None,
                 title_prop: title_prop.clone(),
+                schema,
                 body: Body::Page {
-                    props: Vec::new(),
+                    props,
                     blocks: Vec::new(),
                 },
             },
@@ -862,7 +909,7 @@ impl App {
     }
 
     /// Moves a page (and the sub-pages under it) to Notion's trash and leaves it.
-    pub fn trash(&mut self) {
+    pub fn trash(&mut self, now: f64) {
         let Some(id) = self.confirm_trash.take() else {
             return;
         };
@@ -884,6 +931,23 @@ impl App {
             }
             gone.extend(more);
         }
+        let title = self
+            .item(&id)
+            .map(|i| i.title_or_untitled().to_owned())
+            .unwrap_or_default();
+        let removed: Vec<Item> = self
+            .items
+            .iter()
+            .filter(|i| gone.contains(&i.id))
+            .cloned()
+            .collect();
+        self.trashed = Some(Trashed {
+            id: id.clone(),
+            kind,
+            title,
+            items: removed,
+            until: now + 8.0,
+        });
         self.items.retain(|i| !gone.contains(&i.id));
         for doc in self.docs.values_mut() {
             match &mut doc.body {
@@ -907,6 +971,169 @@ impl App {
             }
         }
         self.send(Job::Trash { id, kind });
+    }
+
+    /// Takes the page just trashed back out and opens it.
+    pub fn undo_trash(&mut self) {
+        let Some(t) = self.trashed.take() else { return };
+        for item in t.items {
+            if self.item(&item.id).is_none() {
+                self.items.push(item);
+            }
+        }
+        self.send(Job::Restore {
+            id: t.id.clone(),
+            kind: t.kind,
+        });
+        if let Some(parent) = self.item(&t.id).and_then(|i| match &i.parent {
+            Parent::Database(db) => Some(db.clone()),
+            _ => None,
+        }) && self.worker.is_some()
+        {
+            self.docs.remove(&parent);
+        }
+        self.navigate(&t.id, true);
+    }
+
+    /// The column a property of the open page has in its database, if it has one.
+    fn column(&self, name: &str) -> Option<notion::Column> {
+        self.current_doc()?
+            .schema
+            .iter()
+            .find(|c| c.name == name)
+            .cloned()
+    }
+
+    /// Changes a property of the open page, here and in its database's table, and in Notion.
+    pub fn set_prop(&mut self, name: &str, value: PropValue, now: f64) {
+        let Some(page) = self.current.clone() else {
+            return;
+        };
+        let Some(col) = self.column(name) else { return };
+        self.set_row_prop(&page, &col, value, now);
+    }
+
+    /// Ticks a checkbox cell in the open database's table.
+    pub fn toggle_cell(&mut self, row: &str, col_index: usize, now: f64) {
+        let Some(Body::Database { columns, rows }) = self.current_doc().map(|d| &d.body) else {
+            return;
+        };
+        let Some(col) = columns.get(col_index).cloned() else {
+            return;
+        };
+        let on = rows
+            .iter()
+            .find(|r| r.id == row)
+            .and_then(|r| r.cells.get(col_index))
+            .and_then(|c| c.check)
+            .unwrap_or(false);
+        self.set_row_prop(row, &col, PropValue::Check(!on), now);
+    }
+
+    fn set_row_prop(&mut self, page: &str, col: &notion::Column, value: PropValue, now: f64) {
+        self.menu = None;
+        if let Err(e) = value.to_json(&col.kind) {
+            self.say(e, now);
+            return;
+        }
+        if let Some(Body::Page { props, .. }) = self.docs.get_mut(page).map(|d| &mut d.body)
+            && let Some((_, cell)) = props.iter_mut().find(|(n, _)| *n == col.name)
+        {
+            value.apply(cell, &col.options);
+        }
+        for doc in self.docs.values_mut() {
+            if let Body::Database { columns, rows } = &mut doc.body {
+                let Some(ci) = columns
+                    .iter()
+                    .position(|c| c.name == col.name && c.kind == col.kind)
+                else {
+                    continue;
+                };
+                if let Some(cell) = rows
+                    .iter_mut()
+                    .find(|r| r.id == page)
+                    .and_then(|r| r.cells.get_mut(ci))
+                {
+                    if cell.kind.is_empty() {
+                        cell.kind.clone_from(&col.kind);
+                    }
+                    value.apply(cell, &col.options);
+                }
+            }
+        }
+        self.send(Job::SetProp {
+            page: page.to_owned(),
+            name: col.name.clone(),
+            kind: col.kind.clone(),
+            value,
+        });
+    }
+
+    pub fn start_prop_edit(&mut self, name: &str, tx: &mut Tx) {
+        self.commit_prop_edit(tx.clock());
+        self.menu = None;
+        let raw = match self.current_doc().map(|d| &d.body) {
+            Some(Body::Page { props, .. }) => props
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, c)| c.raw.clone())
+                .unwrap_or_default(),
+            _ => return,
+        };
+        let mut edit = TextEdit::new(raw.as_str());
+        edit.anchor = 0;
+        edit.focus = raw.len();
+        edit.focused = true;
+        self.prop_edit = Some((name.to_owned(), edit));
+        tx.focus("prop-editor", false);
+    }
+
+    pub fn commit_prop_edit(&mut self, now: f64) {
+        let Some((name, edit)) = self.prop_edit.take() else {
+            return;
+        };
+        let unchanged = match self.current_doc().map(|d| &d.body) {
+            Some(Body::Page { props, .. }) => props
+                .iter()
+                .any(|(n, c)| *n == name && c.raw == edit.text.trim()),
+            _ => true,
+        };
+        if !unchanged {
+            self.set_prop(&name, PropValue::Text(edit.text.clone()), now);
+        }
+    }
+
+    /// Sets or clears the open page's emoji icon.
+    pub fn set_icon(&mut self, emoji: Option<&str>) {
+        self.menu = None;
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        let kind = self.kind_of(&id);
+        let icon = emoji.map_or(notion::Icon::None, |e| notion::Icon::Emoji(e.to_owned()));
+        if let Some(d) = self.docs.get_mut(&id) {
+            d.icon = icon.clone();
+        }
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+            i.icon = icon;
+        }
+        self.send(Job::SetIcon {
+            id,
+            kind,
+            emoji: emoji.map(str::to_owned),
+        });
+    }
+
+    pub fn remove_cover(&mut self) {
+        self.menu = None;
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        let kind = self.kind_of(&id);
+        if let Some(d) = self.docs.get_mut(&id) {
+            d.cover = None;
+        }
+        self.send(Job::RemoveCover { id, kind });
     }
 
     pub fn open_palette(&mut self, tx: &mut Tx) {
@@ -1322,6 +1549,13 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.notice = None;
         changed = true;
     }
+    if s.trashed.as_ref().is_some_and(|t| now >= t.until) {
+        s.trashed = None;
+        changed = true;
+    }
+    if let Some(t) = &s.trashed {
+        wake_by(tx, t.until - now);
+    }
     if s.copied.is_some() && now >= s.copied_until {
         s.copied = None;
         changed = true;
@@ -1331,12 +1565,17 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         s.apply(d, now);
         changed = true;
     }
-    if let Some((_, until)) = &s.notice
-        && until.is_finite()
-    {
-        tx.wake_after(Duration::from_secs_f64((until - now).max(0.05)));
+    if let Some((_, until)) = &s.notice {
+        wake_by(tx, until - now);
     }
     changed
+}
+
+/// Wakes the app `secs` from now to clear something timed; "never" (a scene's pinned notice) doesn't.
+fn wake_by(tx: &mut Tx, secs: f64) {
+    if secs.is_finite() && secs < 86_400.0 {
+        tx.wake_after(Duration::from_secs_f64(secs.max(0.05)));
+    }
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1495,6 +1734,30 @@ fn spec() -> AppSpec<App> {
             ("glass-menu", |s| {
                 s.assume_blur = true;
                 s.menu = Some(MenuAt::Account);
+            }),
+            ("board", |s| {
+                s.navigate("roadmap", true);
+                s.db.board = true;
+            }),
+            ("row-status", |s| {
+                s.navigate("roadmap", true);
+                s.navigate("r2", true);
+                s.menu = Some(MenuAt::Prop("Status".into()));
+            }),
+            ("row-date", |s| {
+                s.navigate("roadmap", true);
+                s.navigate("r2", true);
+                let mut edit = TextEdit::new("2026-12-18");
+                edit.focused = true;
+                s.prop_edit = Some(("Due".into(), edit));
+            }),
+            ("icon-picker", |s| s.menu = Some(MenuAt::Icon)),
+            ("undo", |s| {
+                s.confirm_trash = Some("trip".into());
+                s.trash(0.0);
+                if let Some(t) = &mut s.trashed {
+                    t.until = f64::MAX;
+                }
             }),
             ("solid", |s| s.translucent = false),
         ],

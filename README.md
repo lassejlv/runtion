@@ -10,6 +10,8 @@ A native Notion client in Rust, drawn by [Rune](https://github.com/anomalyco/run
 | Search anything with Ctrl/⌘ K | Databases as a filterable, sortable table |
 | ![Block menu](docs/images/block-menu-dark.png) | ![Comments](docs/images/comments-light.png) |
 | Turn a block into another, or delete it | Comments beside the page |
+| ![Board](docs/images/board-dark.png) | ![Properties](docs/images/row-status-light.png) |
+| A database as a board, grouped by status | Edit a row's properties in place |
 
 The screenshots are the built-in demo workspace, rendered by the app itself (`--snap`).
 
@@ -19,8 +21,9 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 - **Pages as Notion draws them.** Headings, paragraphs with bold, italic, code, colours and links, bulleted, numbered and to-do lists, toggles and toggle headings, quotes, callouts, code blocks with Copy, tables, columns, dividers, images and covers, links to sub-pages and databases, and bookmarks, files and embeds as links.
 - **Write in place.** Click plain text to edit it, Return saves and opens a line below. New lines take Notion's Markdown shortcuts: `# `, `## `, `### `, `- `, `1. `, `[] `, `> `, `---`.
 - **Block menu.** Hover a block for its handle, or right-click it: turn it into another type, or delete it.
-- **Pages.** New page or database row (Ctrl/⌘ N), rename by clicking the title, move to Notion's trash (with a confirm), copy link, open in Notion.
-- **Databases.** A table with coloured status and select pills and checkboxes. Filter it, sort by any column, open a row as a page with its properties, add a row.
+- **Pages.** New page or database row (Ctrl/⌘ N), rename by clicking the title, pick an emoji icon, remove a cover, move to Notion's trash (with a confirm and Undo), copy link, open in Notion.
+- **Databases.** A table with coloured status and select pills and checkboxes you tick in place, or a board grouped by status or select. Filter, sort by any column, add a row.
+- **Properties.** Open a row and change its checkbox, select, status, multi-select, text, number, URL, email, phone and date properties in place.
 - **Comments.** A side pane to read a page's comments and add one (Ctrl/⌘ Shift M).
 - **Search.** Ctrl/⌘ K finds any page or database by title. Arrow keys and Return.
 - **Back and forward** (Ctrl/⌘ [ and ]), **reload** (Ctrl/⌘ R), **sidebar** (Ctrl/⌘ Shift B).

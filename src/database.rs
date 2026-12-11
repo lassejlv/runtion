@@ -1,7 +1,7 @@
 //! A database as a table: filter, sort by any column, open a row, add a row.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, spacer, text, text_input};
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, SegmentedControl};
 
 use crate::App;
 use crate::blocks::{cell, database_header};
@@ -47,7 +47,7 @@ pub fn visible_rows<'a>(
     v
 }
 
-pub fn database(s: &App, d: &Doc, look: &Look) -> El {
+pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     let k = &look.k;
     let Body::Database { columns, rows } = &d.body else {
         return el();
@@ -99,6 +99,13 @@ pub fn database(s: &App, d: &Doc, look: &Look) -> El {
                 .color(look.muted()),
         )
         .child(spacer())
+        .children(group_column(columns).map(|_| {
+            SegmentedControl::new(&["Table", "Board"], Some(usize::from(s.db.board)))
+                .label("Layout")
+                .on_pick(|s: &mut App, i: usize, _: &mut Tx| s.db.board = i == 1)
+                .build(k)
+                .key("db-layout")
+        }))
         .child(
             Button::new("New")
                 .variant(ButtonVariant::Contrast)
@@ -192,6 +199,28 @@ pub fn database(s: &App, d: &Doc, look: &Look) -> El {
                         })
                         .truncate(),
                 )
+            } else if columns[i].kind == "checkbox" {
+                let (rid, on) = (
+                    r.id.clone(),
+                    r.cells.get(i).and_then(|c| c.check).unwrap_or(false),
+                );
+                row()
+                    .key("tick")
+                    .size(28.0, 28.0)
+                    .radius(8.0)
+                    .center()
+                    .hover_fill(look.wash())
+                    .role("checkbox")
+                    .checked(on)
+                    .label(columns[i].name.clone())
+                    .child(cell(
+                        &crate::notion::Cell {
+                            check: Some(on),
+                            ..crate::notion::Cell::default()
+                        },
+                        look,
+                    ))
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.toggle_cell(&rid, i, tx.clock()))
             } else {
                 row().min_w(0.0).children(
                     r.cells
@@ -243,11 +272,119 @@ pub fn database(s: &App, d: &Doc, look: &Look) -> El {
                 .pt(40.0)
                 .pb(120.0)
                 .gap(14.0)
-                .child(database_header(s, d, look))
+                .child(database_header(s, d, look, layer))
                 .child(bar)
-                .child(table),
+                .child(match group_column(columns).filter(|_| s.db.board) {
+                    Some(g) => board(&shown, columns, g, look),
+                    None => table,
+                }),
         )
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
+}
+
+/// The column a board groups by: the first status column, else the first select.
+pub fn group_column(columns: &[crate::notion::Column]) -> Option<usize> {
+    columns
+        .iter()
+        .position(|c| c.kind == "status")
+        .or_else(|| columns.iter().position(|c| c.kind == "select"))
+}
+
+/// The rows as cards in one lane per choice of the grouping column, in Notion's order, with a
+/// lane for rows that have none.
+fn board(rows: &[&Row], columns: &[crate::notion::Column], g: usize, look: &Look) -> El {
+    let col_def = &columns[g];
+    let mut lanes: Vec<(String, Option<crate::notion::Tint>)> = col_def.options.clone();
+    for r in rows {
+        let v = r.cells.get(g).map(|c| c.text.clone()).unwrap_or_default();
+        if !v.is_empty() && !lanes.iter().any(|(n, _)| *n == v) {
+            lanes.push((v, r.cells.get(g).and_then(|c| c.tint)));
+        }
+    }
+    lanes.push((String::new(), None));
+    let mut out = row().key("db-board").w_full().gap(12.0).items_start();
+    for (name, tint) in lanes {
+        let cards: Vec<&&Row> = rows
+            .iter()
+            .filter(|r| r.cells.get(g).map_or("", |c| c.text.as_str()) == name)
+            .collect();
+        if name.is_empty() && cards.is_empty() {
+            continue;
+        }
+        let label = if name.is_empty() {
+            format!("No {}", col_def.name.to_lowercase())
+        } else {
+            name.clone()
+        };
+        let pill = crate::notion::Cell {
+            text: label,
+            tint: tint.or(Some(crate::notion::Tint::Gray)),
+            ..crate::notion::Cell::default()
+        };
+        let mut lane = col()
+            .key(format!("lane-{name}"))
+            .w(260.0)
+            .shrink_by(0.0)
+            .gap(8.0)
+            .padding(8.0)
+            .radius(14.0)
+            .continuous_corners()
+            .fill(look.wash())
+            .child(
+                row()
+                    .h(28.0)
+                    .px(4.0)
+                    .gap(8.0)
+                    .center_y()
+                    .child(cell(&pill, look))
+                    .child(
+                        text(cards.len().to_string())
+                            .font(look.style(13.0, 18.0, 400.0))
+                            .color(look.faint()),
+                    ),
+            );
+        for r in cards {
+            let id = r.id.clone();
+            let title = if r.title.trim().is_empty() {
+                "Untitled".to_owned()
+            } else {
+                r.title.clone()
+            };
+            let mut card = col()
+                .key(format!("card-{}", r.id))
+                .w_full()
+                .padding(12.0)
+                .gap(8.0)
+                .radius(10.0)
+                .continuous_corners()
+                .fill(look.fg(if look.dark { 0.06 } else { 0.0 }))
+                .border(1.0, look.line())
+                .hover_fill(look.selected())
+                .cursor(Cursor::Pointer)
+                .role("link")
+                .label(title.clone())
+                .on_press(move |s: &mut App| s.open_row(&id))
+                .child(
+                    text(title)
+                        .font(look.style(14.0, 20.0, 500.0))
+                        .color(look.text())
+                        .wrap(),
+                );
+            for (i, c) in r.cells.iter().enumerate() {
+                if i == 0
+                    || i == g
+                    || c.check == Some(false)
+                    || (c.check.is_none() && c.text.trim().is_empty())
+                {
+                    continue;
+                }
+                card = card.child(row().min_w(0.0).child(cell(c, look)));
+            }
+            lane = lane.child(card);
+        }
+        out = out.child(lane);
+    }
+    col().w_full().child(out).scroll_x()
 }

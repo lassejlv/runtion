@@ -89,6 +89,7 @@ fn page(id: &str, title: &str, icon: Option<&str>, blocks: Vec<Block>) -> Doc {
         url: format!("https://www.notion.so/{id}"),
         cover: None,
         title_prop: "title".into(),
+        schema: Vec::new(),
         body: Body::Page {
             props: Vec::new(),
             blocks,
@@ -163,55 +164,135 @@ pub fn doc(id: &str) -> Option<Doc> {
             icon: Icon::Emoji("🚘".into()),
             url: "https://www.notion.so/roadmap".into(),
             cover: None,
-            title_prop: "title".into(),
-            body: Body::Database {
-                columns: vec![
-                    Column { name: "Name".into(), kind: "title".into() },
-                    Column { name: "Status".into(), kind: "status".into() },
-                    Column { name: "Owner".into(), kind: "people".into() },
-                    Column { name: "Due".into(), kind: "date".into() },
-                ],
-                rows: [
-                    ("r1", "Native Notion client", "Done", "Lasse", "Dec 10, 2026"),
-                    ("r2", "Offline cache", "In progress", "Lasse", "Dec 18, 2026"),
-                    ("r3", "Inline editing", "In progress", "Lasse", "Dec 20, 2026"),
-                    ("r4", "Database filters", "Not started", "", "Jan 8, 2027"),
-                    ("r5", "Image blocks", "Not started", "", ""),
-                ]
-                .into_iter()
-                .map(|(id, name, status, owner, due)| Row {
-                    id: id.into(),
-                    title: name.into(),
-                    icon: Icon::None,
-                    cells: vec![name.into(), status_cell(status), owner.into(), due.into()],
-                })
-                .collect(),
-            },
+            title_prop: "Name".into(),
+            schema: Vec::new(),
+            body: Body::Database { columns: roadmap_columns(), rows: roadmap_rows() },
         },
         "r1" | "r2" | "r3" | "r4" | "r5" => {
-            let row = items().into_iter().find(|i| i.id == id)?;
-            let mut d = page(id, &row.title, None, vec![b(&format!("{id}-p"), K::Paragraph(t("Write the plan here.")))]);
+            let row = roadmap_rows().into_iter().find(|r| r.id == id)?;
+            let columns = roadmap_columns();
+            let mut d = page(id, &row.title, None, Vec::new());
+            d.title_prop = "Name".into();
             d.body = Body::Page {
-                props: vec![("Due".into(), "Dec 18, 2026".into()), ("Owner".into(), "Lasse".into()), ("Status".into(), status_cell("In progress"))],
+                props: columns.iter().zip(row.cells).skip(1).map(|(c, v)| (c.name.clone(), v)).collect(),
                 blocks: vec![b(&format!("{id}-p"), K::Paragraph(t("Write the plan here.")))],
             };
+            d.schema = columns;
             d
         }
         _ => return None,
     })
 }
 
-fn status_cell(status: &str) -> Cell {
-    let tint = match status {
-        "Done" => Tint::Green,
-        "In progress" => Tint::Blue,
-        _ => Tint::Gray,
+const STATUSES: [(&str, Tint); 3] = [
+    ("Not started", Tint::Gray),
+    ("In progress", Tint::Blue),
+    ("Done", Tint::Green),
+];
+
+fn roadmap_columns() -> Vec<Column> {
+    let col = |name: &str, kind: &str| Column {
+        name: name.into(),
+        kind: kind.into(),
+        options: Vec::new(),
     };
-    Cell {
-        text: status.into(),
-        tint: Some(tint),
-        check: None,
-    }
+    vec![
+        col("Name", "title"),
+        Column {
+            options: STATUSES
+                .iter()
+                .map(|(n, t)| ((*n).to_owned(), Some(*t)))
+                .collect(),
+            ..col("Status", "status")
+        },
+        col("Owner", "rich_text"),
+        col("Due", "date"),
+        col("Shipped", "checkbox"),
+    ]
+}
+
+fn roadmap_rows() -> Vec<Row> {
+    let status = |s: &str| Cell {
+        text: s.into(),
+        tint: STATUSES.iter().find(|(n, _)| *n == s).map(|(_, t)| *t),
+        kind: "status".into(),
+        chosen: vec![s.into()],
+        ..Cell::default()
+    };
+    let text = |s: &str| Cell {
+        text: s.into(),
+        raw: s.into(),
+        kind: "rich_text".into(),
+        ..Cell::default()
+    };
+    let date = |iso: &str| Cell {
+        text: if iso.is_empty() {
+            String::new()
+        } else {
+            crate::notion::pretty_date(iso)
+        },
+        raw: iso.into(),
+        kind: "date".into(),
+        ..Cell::default()
+    };
+    let check = |on: bool| Cell {
+        check: Some(on),
+        kind: "checkbox".into(),
+        ..Cell::default()
+    };
+    [
+        (
+            "r1",
+            "Native Notion client",
+            "Done",
+            "Lasse",
+            "2026-12-10",
+            true,
+        ),
+        (
+            "r2",
+            "Offline cache",
+            "In progress",
+            "Lasse",
+            "2026-12-18",
+            false,
+        ),
+        (
+            "r3",
+            "Inline editing",
+            "In progress",
+            "Lasse",
+            "2026-12-20",
+            false,
+        ),
+        (
+            "r4",
+            "Database filters",
+            "Not started",
+            "",
+            "2027-01-08",
+            false,
+        ),
+        ("r5", "Image blocks", "Not started", "", "", false),
+    ]
+    .into_iter()
+    .map(|(id, name, s, owner, due, shipped)| Row {
+        id: id.into(),
+        title: name.into(),
+        icon: Icon::None,
+        cells: vec![
+            Cell {
+                text: name.into(),
+                kind: "title".into(),
+                ..Cell::default()
+            },
+            status(s),
+            text(owner),
+            date(due),
+            check(shipped),
+        ],
+    })
+    .collect()
 }
 
 pub fn comments() -> Vec<Comment> {

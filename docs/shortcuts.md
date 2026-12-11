@@ -4,7 +4,7 @@ On macOS use ⌘ where this says Ctrl.
 
 | Shortcut | Does |
 | --- | --- |
-| Ctrl K | Search pages and databases |
+| Ctrl K, Ctrl P | Search pages and databases, and the words on pages opened this session |
 | ↑ ↓, Return | Move through search results, open one |
 | Ctrl N | New page inside this one, or a new row in a database |
 | Ctrl T | New page in a new tab |

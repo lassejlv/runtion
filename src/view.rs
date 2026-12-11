@@ -1731,6 +1731,7 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
         } else {
             trail
         };
+        let trail = s.palette_snippet(&item.id).unwrap_or(trail);
         let mut r = row()
             .key(format!("palette-{}", item.id))
             .w_full()
@@ -1765,7 +1766,7 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
                     .color(look.faint())
                     .truncate()
                     .shrink()
-                    .max_w(240.0),
+                    .max_w(300.0),
             )
             .on_press(
                 move |s: &mut App| match s.palette.take().and_then(|p| p.moving) {

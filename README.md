@@ -27,7 +27,7 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 - **Databases.** A table with coloured status and select pills and checkboxes you tick in place, or a board grouped by status or select. Filter, sort by any column, add a row.
 - **Properties.** Open a row and change its checkbox, select, status, multi-select, text, number, URL, email, phone and date properties in place.
 - **Comments.** A side pane to read a page's comments, add one, and edit or delete your own (Ctrl/⌘ Shift M).
-- **Search.** Ctrl/⌘ K finds any page or database by title. Arrow keys and Return.
+- **Search.** Ctrl/⌘ K or P finds any page or database by title, and words on the pages opened this session, with a snippet of where. Before you type, it lists your recent pages.
 - **Back and forward** (Ctrl/⌘ [ and ]), **reload** (Ctrl/⌘ R), **sidebar** (Ctrl/⌘ Shift B).
 - **Offline.** The last copy of the workspace and each page you opened stays on disk, so the app starts on your pages at once and still shows them without a connection.
 - **Translucent window** over the desktop where the platform blurs (macOS, Windows 11, Wayland), solid elsewhere. Turn it off from the account menu.

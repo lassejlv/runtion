@@ -866,6 +866,42 @@ fn add_cover_picks_one_from_the_gallery() {
 }
 
 #[test]
+fn search_finds_words_on_a_page_and_ctrl_p_opens_it() {
+    let mut rt = runtime();
+    press(&mut rt, Key::Command('p'), true);
+    assert!(
+        rt.state.palette.is_some(),
+        "Ctrl P opens search, as in Notion"
+    );
+    rt.paste("renderer alone");
+    settle(&mut rt);
+    let found: Vec<String> = rt
+        .state
+        .palette_results()
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    assert!(found.contains(&"home".to_owned()), "{found:?}");
+    let snippet = rt.state.palette_snippet("home").expect("a snippet");
+    assert!(snippet.contains("renderer alone"), "{snippet}");
+}
+
+#[test]
+fn search_lists_recent_pages_first() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-recipes");
+    tap(&mut rt, "nav-reading");
+    press(&mut rt, Key::Command('k'), true);
+    let ids: Vec<String> = rt
+        .state
+        .palette_results()
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    assert_eq!(&ids[..3], ["reading", "recipes", "home"]);
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");

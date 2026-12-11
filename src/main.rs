@@ -42,6 +42,7 @@ use notion::{Block, BlockKind, Body, Comment, Doc, Item, Kind, NewBlock, Parent,
 use worker::{Done, Job, Worker};
 
 static SEARCH: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+k").expect("chord"));
+static SEARCH_P: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+p").expect("chord"));
 static NEW_PAGE: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+n").expect("chord"));
 static BACK: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+[").expect("chord"));
 static FORWARD: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+]").expect("chord"));
@@ -262,6 +263,8 @@ pub struct App {
     pub hover_nav: Option<String>,
     /// Pages pinned to the top of the sidebar.
     pub favorites: Vec<String>,
+    /// Pages opened lately, newest first: what search shows before anything is typed.
+    pub recent: Vec<String>,
     /// Pages with a font, small text, full width or lock of their own.
     pub page_looks: HashMap<String, style::PageLook>,
     /// The workspaces connected on this computer, each with its token in the vault: id and name.
@@ -357,6 +360,7 @@ impl App {
             hover_tab: None,
             hover_nav: None,
             favorites: Vec::new(),
+            recent: Vec::new(),
             page_looks: HashMap::new(),
             workspaces: Vec::new(),
             workspace: None,
@@ -433,6 +437,7 @@ impl App {
             s.sidebar = PaneState::new(w).range(200.0, 420.0);
         }
         s.favorites = prefs.get("favorites").unwrap_or_default();
+        s.recent = prefs.get("recent").unwrap_or_default();
         s.page_looks = prefs.get("page_looks").unwrap_or_default();
         s.workspaces = prefs.get("workspaces").unwrap_or_default();
         s.workspace = prefs.get("workspace");
@@ -567,6 +572,10 @@ impl App {
         if self.comments_pane.is_open() {
             self.load_comments();
         }
+        self.recent.retain(|r| r != id);
+        self.recent.insert(0, id.to_owned());
+        self.recent.truncate(20);
+        let _ = self.prefs.set("recent", &self.recent);
         self.save_tabs();
     }
 
@@ -1566,10 +1575,8 @@ impl App {
         if q.is_empty() {
             let mut seen = HashSet::new();
             let mut v: Vec<&Item> = self
-                .back
+                .recent
                 .iter()
-                .rev()
-                .chain(self.current.iter())
                 .filter_map(|id| self.item(id))
                 .filter(|i| seen.insert(i.id.clone()))
                 .collect();
@@ -1597,7 +1604,64 @@ impl App {
             a.0.cmp(&b.0)
                 .then_with(|| rune_kit::natural_cmp(&a.1.title, &b.1.title))
         });
-        hits.into_iter().take(8).map(|(_, i)| i).collect()
+        let mut out: Vec<&Item> = hits.into_iter().take(8).map(|(_, i)| i).collect();
+        for i in &self.items {
+            if out.len() >= 8 {
+                break;
+            }
+            if !out.iter().any(|o| o.id == i.id) && self.palette_snippet(&i.id).is_some() {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    /// For a page found by what's on it rather than its title: the line that matched, around
+    /// the first word searched for. Pages opened this session are searched.
+    pub fn palette_snippet(&self, id: &str) -> Option<String> {
+        let q = self.palette.as_ref()?.query.text.trim().to_lowercase();
+        let words: Vec<&str> = q.split_whitespace().collect();
+        if words.is_empty() {
+            return None;
+        }
+        let title = self.item(id)?.title_or_untitled().to_lowercase();
+        if words.iter().all(|w| title.contains(w)) {
+            return None;
+        }
+        let Body::Page { blocks, .. } = &self.docs.get(id)?.body else {
+            return None;
+        };
+        fn find(blocks: &[Block], words: &[&str]) -> Option<String> {
+            for b in blocks {
+                let line = match &b.kind {
+                    BlockKind::Code { code, .. } => Some(code.clone()),
+                    k => k.text().map(notion::Text::to_plain),
+                };
+                if let Some(line) = line {
+                    let low = line.to_lowercase();
+                    if words.iter().all(|w| low.contains(w)) {
+                        return Some(line);
+                    }
+                }
+                if let Some(hit) = find(&b.children, words) {
+                    return Some(hit);
+                }
+            }
+            None
+        }
+        let line = find(blocks, &words)?;
+        let at = line.to_lowercase().find(words[0]).unwrap_or(0);
+        let start = line[..at]
+            .char_indices()
+            .rev()
+            .nth(30)
+            .map_or(0, |(i, _)| i);
+        let snippet: String = line[start..].chars().take(90).collect();
+        Some(if start > 0 {
+            format!("…{}", snippet.trim_start())
+        } else {
+            snippet
+        })
     }
 
     pub fn palette_open_cursor(&mut self) {
@@ -2106,7 +2170,7 @@ fn wake_by(tx: &mut Tx, secs: f64) {
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if SEARCH.matches_tx(ev, tx) {
+    if SEARCH.matches_tx(ev, tx) || SEARCH_P.matches_tx(ev, tx) {
         if s.palette.is_some() {
             s.palette = None;
         } else {

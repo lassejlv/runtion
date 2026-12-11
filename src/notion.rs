@@ -461,6 +461,14 @@ impl Block {
         self
     }
 
+    /// Whether Notion lets blocks nest inside it.
+    pub fn takes_children(&self) -> bool {
+        match &self.kind {
+            BlockKind::Heading { toggle, .. } => *toggle,
+            k => k.text().is_some(),
+        }
+    }
+
     fn parse(v: &Value) -> Block {
         let ty = v["type"].as_str().unwrap_or_default();
         let body = &v[ty];
@@ -693,6 +701,43 @@ impl Doc {
             Body::Database { .. } => None,
         }
     }
+}
+
+pub fn find_block<'a>(blocks: &'a [Block], id: &str) -> Option<&'a Block> {
+    blocks.iter().find_map(|b| {
+        (b.id == id)
+            .then_some(b)
+            .or_else(|| find_block(&b.children, id))
+    })
+}
+
+/// The child indexes from the page down to block `id`.
+pub fn block_path(blocks: &[Block], id: &str) -> Option<Vec<usize>> {
+    for (i, b) in blocks.iter().enumerate() {
+        if b.id == id {
+            return Some(vec![i]);
+        }
+        if let Some(mut path) = block_path(&b.children, id) {
+            path.insert(0, i);
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The list holding the block at `path`, and the id of the block that list belongs to
+/// (`None` for the page's own list).
+pub fn list_at<'a>(
+    blocks: &'a mut Vec<Block>,
+    path: &[usize],
+) -> (&'a mut Vec<Block>, Option<String>) {
+    let mut list = blocks;
+    let mut owner = None;
+    for &i in path.split_last().map_or(&[][..], |(_, up)| up) {
+        owner = Some(list[i].id.clone());
+        list = &mut list[i].children;
+    }
+    (list, owner)
 }
 
 pub fn find_block_mut<'a>(blocks: &'a mut [Block], id: &str) -> Option<&'a mut Block> {
@@ -1517,21 +1562,42 @@ pub struct Comment {
     pub when: String,
 }
 
-/// A block to write: what the last line and "Turn into" make.
+/// A block to write: what the last line, Return, "Turn into" and indenting make.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewBlock {
     pub kind: &'static str,
-    pub text: String,
+    pub text: Text,
     pub checked: bool,
+    /// A callout's emoji.
+    pub icon: Option<String>,
 }
 
 impl NewBlock {
     pub fn paragraph(text: impl Into<String>) -> NewBlock {
+        NewBlock::of_kind("paragraph", Text::plain(text))
+    }
+
+    pub fn of_kind(kind: &'static str, text: Text) -> NewBlock {
         NewBlock {
-            kind: "paragraph",
-            text: text.into(),
+            kind,
+            text,
             checked: false,
+            icon: None,
         }
+    }
+
+    /// `b` written again with `text`, for blocks the API can't move or retype in place.
+    pub fn like(b: &Block, text: Text) -> Option<NewBlock> {
+        let mut new = NewBlock::of_kind(b.kind.api_name()?, text);
+        match &b.kind {
+            BlockKind::Todo { checked, .. } => new.checked = *checked,
+            BlockKind::Callout {
+                icon: Icon::Emoji(e),
+                ..
+            } => new.icon = Some(e.clone()),
+            _ => {}
+        }
+        Some(new)
     }
 
     /// Reads Notion's Markdown shortcuts at the start of a line: "# ", "## ", "### ", "- ",
@@ -1553,18 +1619,13 @@ impl NewBlock {
             ("``` ", "code", false),
         ];
         if line.trim() == "---" {
-            return NewBlock {
-                kind: "divider",
-                text: String::new(),
-                checked: false,
-            };
+            return NewBlock::of_kind("divider", Text::default());
         }
         for (prefix, kind, checked) in shortcuts {
             if let Some(rest) = line.strip_prefix(prefix) {
                 return NewBlock {
-                    kind,
-                    text: rest.to_owned(),
                     checked,
+                    ..NewBlock::of_kind(kind, Text::plain(rest))
                 };
             }
         }
@@ -1573,7 +1634,7 @@ impl NewBlock {
 
     /// The block as the app holds it until Notion answers with the real one.
     pub fn local(&self, id: impl Into<String>) -> Block {
-        let t = Text::plain(self.text.clone());
+        let t = self.text.clone();
         let kind = match self.kind {
             "heading_1" => BlockKind::Heading {
                 level: 1,
@@ -1599,11 +1660,11 @@ impl NewBlock {
             "toggle" => BlockKind::Toggle(t),
             "quote" => BlockKind::Quote(t),
             "callout" => BlockKind::Callout {
-                icon: Icon::Emoji("💡".into()),
+                icon: Icon::Emoji(self.icon.clone().unwrap_or_else(|| "💡".into())),
                 text: t,
             },
             "code" => BlockKind::Code {
-                code: self.text.clone(),
+                code: self.text.to_plain(),
                 language: "plain text".into(),
             },
             "divider" => BlockKind::Divider,
@@ -1615,14 +1676,15 @@ impl NewBlock {
     fn to_json(&self) -> Value {
         let mut body = match self.kind {
             "divider" => json!({}),
-            "code" => json!({ "rich_text": rich(&self.text), "language": "plain text" }),
-            _ => json!({ "rich_text": rich(&self.text) }),
+            "code" => json!({ "rich_text": self.text.to_api(), "language": "plain text" }),
+            _ => json!({ "rich_text": self.text.to_api() }),
         };
         if self.kind == "to_do" {
             body["checked"] = json!(self.checked);
         }
         if self.kind == "callout" {
-            body["icon"] = json!({ "type": "emoji", "emoji": "💡" });
+            let emoji = self.icon.as_deref().unwrap_or("💡");
+            body["icon"] = json!({ "type": "emoji", "emoji": emoji });
         }
         json!({ "object": "block", "type": self.kind, self.kind: body })
     }
@@ -1765,10 +1827,10 @@ mod tests {
     #[test]
     fn markdown_shortcuts_pick_the_block_type() {
         assert_eq!(NewBlock::from_markdown("# Title").kind, "heading_1");
-        assert_eq!(NewBlock::from_markdown("## Sub").text, "Sub");
+        assert_eq!(NewBlock::from_markdown("## Sub").text.to_plain(), "Sub");
         let todo = NewBlock::from_markdown("[x] Done");
         assert_eq!(
-            (todo.kind, todo.checked, todo.text.as_str()),
+            (todo.kind, todo.checked, todo.text.to_plain().as_str()),
             ("to_do", true, "Done")
         );
         assert_eq!(NewBlock::from_markdown("- item").kind, "bulleted_list_item");

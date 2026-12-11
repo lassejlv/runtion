@@ -4,7 +4,21 @@ Every change goes straight to Notion, one after another in the order you made th
 
 ## Edit text in place
 
-Click any line, a paragraph, heading, list item, to-do, quote or callout, and type. **Return** saves it and opens a new line right below. **Shift+Return** breaks the line inside the same block. **Escape** puts the text back as it was.
+A page is one long piece of text, as in Notion. Click anywhere in a paragraph, heading, list item, to-do, quote, toggle or callout and the caret lands where you clicked. Changes save to Notion when the caret leaves the block.
+
+| Key | What it does |
+| --- | --- |
+| **Return** | Splits the block at the caret. The rest of the line goes into a new block below, and lists and to-dos carry on as lists and to-dos. At the start of a line, it opens an empty line above instead. |
+| **Return** on an empty list item | Turns it into plain text, to end the list |
+| **Shift+Return** | A line break inside the same block |
+| **Backspace** at the start | Turns a list item, to-do, heading or quote into text; on text, joins it to the block above |
+| **Delete** at the end | Pulls the block below up into this one |
+| **↑ ↓ ← →** | Move into the next or previous block at the edges of a block; ↑ on the page's last line goes back up |
+| **Tab** / **Shift+Tab** | Nest the block inside the one above, or move it back out |
+| **Ctrl/⌘ Return** | Ticks or unticks the to-do |
+| **Escape** | Saves and leaves the block |
+
+Notion's API can't move a block or change its type, so Tab, Shift+Tab and Backspace on a list item write the block again in its new place and delete the old one. A block with blocks inside it stays where it is: move its children first.
 
 Formatting stays as you type: bold, italic, underline, strikethrough, inline code, links and text colours are kept and saved back as they look. **Ctrl/⌘ B**, **I** and **U** toggle bold, italic and underline on the selection. Mentions of pages, people and dates, and inline equations, move as one piece: the caret steps over them and Backspace removes them whole.
 

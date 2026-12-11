@@ -47,14 +47,43 @@ fn press(rt: &mut Runtime<App>, key: Key, cmd: bool) {
     settle(rt);
 }
 
-fn home_text(rt: &Runtime<App>, block: &str) -> notion::Text {
+fn editing(rt: &Runtime<App>) -> Option<&str> {
+    rt.state.editing.as_ref().map(|e| e.block.as_str())
+}
+
+fn home_blocks(rt: &Runtime<App>) -> &[notion::Block] {
     let doc = rt.state.docs.get("home").expect("home is open");
     let notion::Body::Page { blocks, .. } = &doc.body else {
         panic!("home is a page")
     };
-    let mut blocks = blocks.clone();
-    notion::find_block_mut(&mut blocks, block)
-        .and_then(|b| b.kind.text())
+    blocks
+}
+
+fn home_block<'a>(rt: &'a Runtime<App>, id: &str) -> &'a notion::Block {
+    notion::find_block(home_blocks(rt), id).unwrap_or_else(|| panic!("{id} is on the page"))
+}
+
+/// Every block id on the home page, top to bottom, nested ones included.
+fn home_order(rt: &Runtime<App>) -> Vec<String> {
+    fn walk(bs: &[notion::Block], out: &mut Vec<String>) {
+        for b in bs {
+            out.push(b.id.clone());
+            walk(&b.children, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(home_blocks(rt), &mut out);
+    out
+}
+
+fn home_top(rt: &Runtime<App>) -> Vec<String> {
+    home_blocks(rt).iter().map(|b| b.id.clone()).collect()
+}
+
+fn home_text(rt: &Runtime<App>, block: &str) -> notion::Text {
+    home_block(rt, block)
+        .kind
+        .text()
         .cloned()
         .unwrap_or_else(|| panic!("{block} has text"))
 }
@@ -111,29 +140,220 @@ fn a_checkbox_ticks_its_own_todo() {
 }
 
 #[test]
-fn plain_text_edits_in_place_and_return_saves_it() {
+fn plain_text_edits_in_place_and_return_opens_the_next_item() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t3/text");
-    assert_eq!(
-        rt.state.editing.as_ref().map(|e| e.block.as_str()),
-        Some("h-t3")
-    );
+    assert_eq!(editing(&rt), Some("h-t3"));
+    press(&mut rt, Key::End, false);
     rt.paste(" today");
     settle(&mut rt);
     press(&mut rt, Key::Enter, false);
-    assert!(rt.state.editing.is_none());
-    let doc = rt.state.docs.get("home").expect("home is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else {
-        panic!("home is a page")
-    };
-    let t = blocks
-        .iter()
-        .find(|b| b.id == "h-t3")
-        .and_then(|b| b.kind.text())
-        .map(notion::Text::to_plain);
     assert_eq!(
-        t.as_deref(),
-        Some("Reply to the thread about the Linux build today")
+        home_text(&rt, "h-t3").to_plain(),
+        "Reply to the thread about the Linux build today"
+    );
+    let order = home_order(&rt);
+    let i = order.iter().position(|id| id == "h-t3").expect("h-t3");
+    let next = order[i + 1].clone();
+    assert_eq!(
+        editing(&rt),
+        Some(next.as_str()),
+        "the new line takes the caret"
+    );
+    assert!(
+        matches!(
+            home_block(&rt, &next).kind,
+            BlockKind::Todo { checked: false, .. }
+        ),
+        "a to-do list continues as to-dos"
+    );
+}
+
+#[test]
+fn return_splits_a_block_at_the_caret() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-b1/text");
+    press(&mut rt, Key::End, false);
+    for _ in 0.." and code".len() {
+        press(&mut rt, Key::Left, false);
+    }
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(
+        home_text(&rt, "h-b1").to_plain(),
+        "Read pages, databases, toggles, callouts, tables"
+    );
+    let next = editing(&rt)
+        .expect("the second half is being edited")
+        .to_owned();
+    let b = home_block(&rt, &next);
+    assert!(matches!(b.kind, BlockKind::Bulleted(_)));
+    assert_eq!(
+        b.kind.text().map(notion::Text::to_plain).as_deref(),
+        Some(" and code")
+    );
+    let e = rt.state.editing.as_ref().expect("editing");
+    assert_eq!(e.edit.focus, 0, "the caret starts the new block");
+}
+
+#[test]
+fn return_on_an_empty_list_item_turns_it_into_text() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::End, false);
+    press(&mut rt, Key::Enter, false);
+    let new = editing(&rt).expect("a new to-do").to_owned();
+    press(&mut rt, Key::Enter, false);
+    let now = editing(&rt).expect("still editing").to_owned();
+    assert_ne!(now, new, "the empty to-do was written again as text");
+    assert!(matches!(
+        home_block(&rt, &now).kind,
+        BlockKind::Paragraph(_)
+    ));
+}
+
+#[test]
+fn backspace_at_the_start_turns_into_text_then_joins_the_block_above() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::Home, false);
+    press(&mut rt, Key::Backspace, false);
+    let text_block = editing(&rt).expect("editing").to_owned();
+    assert!(matches!(
+        home_block(&rt, &text_block).kind,
+        BlockKind::Paragraph(_)
+    ));
+    press(&mut rt, Key::Backspace, false);
+    assert_eq!(editing(&rt), Some("h-t2"));
+    assert_eq!(
+        home_text(&rt, "h-t2").to_plain(),
+        "Write the release notesReply to the thread about the Linux build"
+    );
+    assert!(!home_order(&rt).contains(&text_block));
+    let e = rt.state.editing.as_ref().expect("editing");
+    assert_eq!(e.edit.focus, "Write the release notes".len());
+}
+
+#[test]
+fn arrows_cross_from_block_to_block() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t2/text");
+    press(&mut rt, Key::Down, false);
+    assert_eq!(editing(&rt), Some("h-t3"));
+    press(&mut rt, Key::Up, false);
+    assert_eq!(editing(&rt), Some("h-t2"));
+    press(&mut rt, Key::Home, false);
+    press(&mut rt, Key::Left, false);
+    assert_eq!(editing(&rt), Some("h-t1"));
+    let e = rt.state.editing.as_ref().expect("editing");
+    assert_eq!(e.edit.focus, e.edit.text.len(), "Left lands at the end");
+}
+
+#[test]
+fn up_stays_inside_a_wrapped_paragraph_until_its_first_line() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-p1/text");
+    press(&mut rt, Key::End, false);
+    press(&mut rt, Key::Up, false);
+    assert_eq!(
+        editing(&rt),
+        Some("h-p1"),
+        "the paragraph wraps onto two lines"
+    );
+    press(&mut rt, Key::Up, false);
+    assert_eq!(editing(&rt), Some("h-h1"));
+}
+
+#[test]
+fn tab_nests_a_block_and_shift_tab_takes_it_out() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/text");
+    press(&mut rt, Key::Tab, false);
+    let moved = editing(&rt).expect("still editing").to_owned();
+    assert!(
+        home_block(&rt, "h-t2")
+            .children
+            .iter()
+            .any(|b| b.id == moved),
+        "the to-do moved inside the one above"
+    );
+    assert_eq!(
+        home_text(&rt, &moved).to_plain(),
+        "Reply to the thread about the Linux build"
+    );
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    settle(&mut rt);
+    let back = editing(&rt).expect("still editing").to_owned();
+    let order: Vec<String> = home_top(&rt);
+    let i = order.iter().position(|id| id == "h-t2").expect("h-t2");
+    assert_eq!(order[i + 1], back, "it's back right below its old parent");
+    assert!(home_block(&rt, "h-t2").children.is_empty());
+}
+
+#[test]
+fn up_from_the_new_line_goes_into_the_last_block() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-recipes");
+    tap(&mut rt, "draft");
+    rt.paste("Carbonara");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    tap(&mut rt, "draft");
+    press(&mut rt, Key::Up, false);
+    let doc = rt.state.docs.get("recipes").expect("recipes is open");
+    let notion::Body::Page { blocks, .. } = &doc.body else {
+        panic!("recipes is a page")
+    };
+    let last = blocks
+        .iter()
+        .rev()
+        .find(|b| crate::editing::editable(b))
+        .map(|b| b.id.clone());
+    assert!(last.is_some());
+    assert_eq!(editing(&rt).map(str::to_owned), last);
+    press(&mut rt, Key::Down, false);
+    assert!(rt.state.editing.is_none());
+    assert!(
+        rt.state.draft.focused,
+        "and Down comes back to the new line"
+    );
+}
+
+#[test]
+fn ctrl_return_ticks_the_todo_being_edited() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t2/text");
+    press(&mut rt, Key::Enter, true);
+    assert!(todo_checked(&rt, "h-t2"));
+    assert_eq!(editing(&rt), Some("h-t2"));
+}
+
+#[test]
+fn a_click_puts_the_caret_where_it_lands() {
+    let mut rt = runtime();
+    let r = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("text") && e.path.contains("b-h-t3"))
+        .map(|e| e.rect)
+        .expect("h-t3's field");
+    let (x, y) = (r[0] + 3.0, r[1] + r[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(editing(&rt), Some("h-t3"));
+    let e = rt.state.editing.as_ref().expect("editing");
+    assert_eq!(
+        e.edit.focus, 0,
+        "a click at the left edge puts the caret first"
     );
 }
 
@@ -145,9 +365,10 @@ fn styled_text_edits_in_place_and_keeps_its_styles() {
         rt.state.editing.as_ref().map(|e| e.block.as_str()),
         Some("h-p1")
     );
+    press(&mut rt, Key::End, false);
     rt.paste(" Then rest.");
     settle(&mut rt);
-    press(&mut rt, Key::Enter, false);
+    press(&mut rt, Key::Escape, false);
     assert!(rt.state.editing.is_none());
     let t = home_text(&rt, "h-p1");
     assert!(
@@ -174,7 +395,7 @@ fn the_bold_shortcut_bolds_the_selection() {
     tap(&mut rt, "b-h-t3/text");
     press(&mut rt, Key::Command('a'), true);
     press(&mut rt, Key::Command('b'), true);
-    press(&mut rt, Key::Enter, false);
+    press(&mut rt, Key::Escape, false);
     let t = home_text(&rt, "h-t3");
     assert!(t.0.iter().all(|r| r.bold), "{t:?}");
     assert_eq!(t.to_plain(), "Reply to the thread about the Linux build");
@@ -337,29 +558,6 @@ fn notion_links_resolve_to_page_ids() {
 }
 
 #[test]
-fn return_in_a_block_opens_a_line_below_it() {
-    let mut rt = runtime();
-    tap(&mut rt, "b-h-t2/text");
-    press(&mut rt, Key::Enter, false);
-    assert_eq!(rt.state.draft_after.as_deref(), Some("h-t2"));
-    rt.paste("[] Book the venue");
-    settle(&mut rt);
-    press(&mut rt, Key::Enter, false);
-    let doc = rt.state.docs.get("home").expect("home is open");
-    let notion::Body::Page { blocks, .. } = &doc.body else {
-        panic!("home is a page")
-    };
-    let i = blocks
-        .iter()
-        .position(|b| b.id == "h-t2")
-        .expect("the block is still there");
-    assert!(
-        matches!(&blocks[i + 1].kind, BlockKind::Todo { text, checked: false } if text.to_plain() == "Book the venue"),
-        "a to-do lands right below"
-    );
-}
-
-#[test]
 fn markdown_shortcuts_make_headings_and_lists() {
     let mut rt = runtime();
     tap(&mut rt, "nav-recipes");
@@ -383,7 +581,7 @@ fn markdown_shortcuts_make_headings_and_lists() {
 #[test]
 fn turn_into_and_delete_change_the_page() {
     let mut rt = runtime();
-    rt.state.turn_into("h-t3", "heading_2");
+    rt.state.turn_into("h-t3", "heading_2", 0.0);
     rt.state.delete_block("h-q");
     rt.frame(1.0 / 60.0);
     let doc = rt.state.docs.get("home").expect("home is open");
@@ -502,11 +700,7 @@ fn live_writes_round_trip() {
         )?;
         let quote = c.append(
             &page.id,
-            &NewBlock {
-                kind: "quote",
-                text: "Between, edited".into(),
-                checked: false,
-            },
+            &NewBlock::of_kind("quote", notion::Text::plain("Between, edited")),
             Some(&mid.id),
         )?;
         c.delete_block(&mid.id)?;
@@ -585,6 +779,15 @@ fn live_writes_round_trip() {
             blocks[2].kind,
             BlockKind::Todo { checked: true, .. }
         ));
+        let nested = c.append(&todo.id, &NewBlock::paragraph("Nested"), None)?;
+        let doc = c.open(&page.id, Kind::Page)?;
+        let notion::Body::Page { blocks, .. } = &doc.body else {
+            return Err("not a page".into());
+        };
+        assert!(
+            blocks[2].children.iter().any(|b| b.id == nested.id),
+            "a block appended to a to-do sits inside it"
+        );
         match c.add_comment(&page.id, "From the test") {
             Ok(_) => eprintln!("comments: {} on the page", c.comments(&page.id)?.len()),
             Err(e) => eprintln!("comments unavailable: {e}"),

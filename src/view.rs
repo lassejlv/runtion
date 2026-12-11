@@ -177,6 +177,11 @@ pub fn shortcut(key: &str) -> String {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let dark = cx.system_dark();
     s.dark.set(dark);
+    s.caret.set(
+        s.editing
+            .as_ref()
+            .and_then(|e| cx.caret(&format!("b-{}", e.block))),
+    );
     let alpha = page_alpha(s, cx);
     let mut k = kit(dark);
     let hex = |h: &str| rune::color::hex(h).expect("a valid colour");
@@ -1341,9 +1346,10 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
     let turnable = s
         .current_doc()
         .and_then(|d| match &d.body {
-            Body::Page { blocks, .. } => blocks.iter().find(|b| b.id == block).map(|b| {
-                b.kind.api_name().is_some()
-                    || matches!(b.kind, crate::notion::BlockKind::Code { .. })
+            Body::Page { blocks, .. } => crate::notion::find_block(blocks, block).map(|b| {
+                b.children.is_empty()
+                    && (b.kind.api_name().is_some()
+                        || matches!(b.kind, crate::notion::BlockKind::Code { .. }))
             }),
             Body::Database { .. } => None,
         })
@@ -1357,7 +1363,9 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
                 MenuEntry::item(
                     MenuItem::new(*label)
                         .key(format!("into-{kind}"))
-                        .on_select(move |s: &mut App| s.turn_into(&id, kind)),
+                        .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                            s.turn_into(&id, kind, tx.clock());
+                        }),
                 )
             })
             .collect();

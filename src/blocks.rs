@@ -3,14 +3,15 @@
 use rune::text::{Link, Span};
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, El, PillStyle, RichStyle, SurfaceFit, Tx, col, el, icon, rich, row, spacer,
-    text, text_input,
+    Color, Cursor, El, KeyEvent, PillStyle, RichStyle, SurfaceFit, Tx, col, el, icon, rich, row,
+    spacer, text, text_input,
 };
 use rune_kit::{
     Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem, Placement, Popover,
     Spinner, context_menu,
 };
 
+use crate::editing::editable;
 use crate::notion::{
     Atom, Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text,
 };
@@ -465,6 +466,7 @@ fn draft(s: &App, look: &Look, empty_page: bool) -> El {
         .color(look.text())
         .label("New line")
         .on_edit(|s: &mut App| &mut s.draft)
+        .on_input_key(|s: &mut App, ev: &KeyEvent, _: &mut Tx| s.draft_key(ev))
         .on_submit(|s: &mut App, tx: &mut Tx| s.append_draft(tx))
         .on_escape(|s: &mut App, _: &mut Tx| s.cancel_draft())
 }
@@ -578,7 +580,6 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
         if r.code {
             sp = sp
                 .mono()
-                .size(style.size * 0.88)
                 .bg(look.fg(if look.dark { 0.09 } else { 0.06 }), 3.0);
             styled = true;
         }
@@ -626,65 +627,77 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
     e
 }
 
-/// A block's text: edited in place with its styles and mentions, read-only only where the
-/// editor would lose something (highlights, mentions the API can't write back).
+/// A block's text: a field that takes the caret where it's clicked, with its styles and
+/// mentions, or read-only where the editor would lose something (highlights, mentions the API
+/// can't write back).
 fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
-    if let Some(ed) = s.editing.as_ref().filter(|e| e.block == b.id) {
-        let (wash, text, muted) = (look.wash(), look.text(), look.muted());
-        return text_input(&ed.edit, style)
-            .key("editor")
-            .w_full()
-            .grow(1.0)
-            .min_w(0.0)
-            .color(color)
-            .caret(look.fg(1.0), look.fg(0.18))
-            .rich_style(RichStyle {
-                code_fg: None,
-                code_bg: look.fg(if look.dark { 0.09 } else { 0.06 }),
-                code_block_bg: look.wash(),
-                link: look.text(),
-                quote_bar: look.fg(0.3),
-                marker: None,
-            })
-            .pill_style(move |id| {
-                let page = matches!(
-                    editor::pill_atom(id),
-                    Some(Atom::Mention(m)) if m["type"] == "page" || m["type"] == "database"
-                );
-                PillStyle::new()
-                    .bg(wash)
-                    .fg(if page { text } else { muted })
-                    .radius(3.0)
-                    .pad_x(0.0)
-                    .margin_x(0.0)
-            })
-            .placeholder("Empty", look.faint())
-            .label("Edit block")
-            .on_edit_opt(|s: &mut App| s.editing.as_mut().map(|e| &mut e.edit))
-            .on_submit(|s: &mut App, tx: &mut Tx| s.edit_return(tx))
-            .on_escape(|s: &mut App, _: &mut Tx| s.cancel_edit());
-    }
-    if t.is_editable() && b.kind.api_name().is_some() {
-        let id = b.id.clone();
-        let shown = if t.is_empty() {
-            Text::plain(" ")
-        } else {
-            t.clone()
-        };
-        return rich_text(&shown, style, color, look)
+    let editing = s.editing.as_ref().filter(|e| e.block == b.id);
+    if editing.is_none() && !editable(b) {
+        return rich_text(t, style, color, look)
             .key("text")
             .w_full()
             .grow(1.0)
             .min_w(0.0)
-            .cursor(Cursor::Text)
-            .on_press(move |s: &mut App, tx: &mut Tx| s.start_edit(&id, tx));
+            .selectable(true);
     }
-    rich_text(t, style, color, look)
+    let fresh;
+    let edit = match editing {
+        Some(e) => &e.edit,
+        None => {
+            fresh = editor::to_edit(t, look.dark);
+            &fresh
+        }
+    };
+    let (wash, text, muted) = (look.wash(), look.text(), look.muted());
+    let (id, fid) = (b.id.clone(), b.id.clone());
+    let field = text_input(edit, style)
         .key("text")
         .w_full()
         .grow(1.0)
         .min_w(0.0)
-        .selectable(true)
+        .color(color)
+        .caret(look.fg(1.0), look.fg(0.18))
+        .rich_style(RichStyle {
+            code_fg: None,
+            code_bg: look.fg(if look.dark { 0.09 } else { 0.06 }),
+            code_block_bg: look.wash(),
+            link: look.text(),
+            quote_bar: look.fg(0.3),
+            marker: None,
+        })
+        .pill_style(move |id| {
+            let page = matches!(
+                editor::pill_atom(id),
+                Some(Atom::Mention(m)) if m["type"] == "page" || m["type"] == "database"
+            );
+            PillStyle::new()
+                .bg(wash)
+                .fg(if page { text } else { muted })
+                .radius(3.0)
+                .pad_x(0.0)
+                .margin_x(0.0)
+        })
+        .placeholder(
+            if editing.is_some() {
+                "Write something…"
+            } else {
+                ""
+            },
+            look.faint(),
+        )
+        .label("Block text")
+        .on_edit_opt(move |s: &mut App| s.field(&id))
+        .on_focus_change(move |s: &mut App, focused: bool, _: &mut Tx| {
+            s.field_focus(&fid, focused);
+        })
+        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| s.field_key(ev, tx))
+        .on_submit(|s: &mut App, tx: &mut Tx| s.split_block(tx))
+        .on_link(|s: &mut App, url: &str, tx: &mut Tx| s.follow_link(url, tx));
+    if editing.is_some() {
+        field.drawn_rect_into(&s.field_rect)
+    } else {
+        field
+    }
 }
 
 fn render_blocks(s: &App, blocks: &[Block], depth: u8, look: &Look) -> Vec<El> {

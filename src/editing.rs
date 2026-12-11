@@ -1,0 +1,646 @@
+//! Writing on a page as in Notion: every text block is a field, and Return, Backspace, Delete,
+//! the arrows and Tab move text and the caret from block to block.
+
+use rune::{Key, KeyEvent, TextEdit, Tx};
+
+use crate::notion::{self, Block, BlockKind, Body, NewBlock, Text};
+use crate::worker::Job;
+use crate::{App, Editing, editor};
+
+/// Where the caret lands in a block that opens for editing.
+#[derive(Clone, Copy, Debug)]
+pub enum Caret {
+    Start,
+    End,
+    At(usize),
+}
+
+/// Whether the editor can hold all of `b`'s text, so its field takes typing.
+pub fn editable(b: &Block) -> bool {
+    b.kind.api_name().is_some() && b.kind.text().is_some_and(Text::is_editable)
+}
+
+impl App {
+    fn current_blocks(&self) -> Option<&[Block]> {
+        match &self.current_doc()?.body {
+            Body::Page { blocks, .. } => Some(blocks),
+            Body::Database { .. } => None,
+        }
+    }
+
+    fn block(&self, id: &str) -> Option<&Block> {
+        notion::find_block(self.current_blocks()?, id)
+    }
+
+    fn editing_id(&self) -> Option<String> {
+        self.editing.as_ref().map(|e| e.block.clone())
+    }
+
+    /// The open page's blocks as they read, top to bottom, leaving out what closed toggles hide.
+    fn reading_order(&self) -> Vec<&Block> {
+        fn walk<'a>(s: &App, blocks: &'a [Block], out: &mut Vec<&'a Block>) {
+            for b in blocks {
+                out.push(b);
+                let folds = matches!(
+                    b.kind,
+                    BlockKind::Toggle(_) | BlockKind::Heading { toggle: true, .. }
+                );
+                if !folds || s.open_toggles.contains(&b.id) {
+                    walk(s, &b.children, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(blocks) = self.current_blocks() {
+            walk(self, blocks, &mut out);
+        }
+        out
+    }
+
+    /// The editor behind block `id`'s field. A field that isn't the one being edited gets a
+    /// stand-in, so a press can put its caret there before the field's focus opens the block.
+    pub fn field(&mut self, id: &str) -> Option<&mut TextEdit> {
+        if self.editing.as_ref().is_some_and(|e| e.block == id) {
+            return self.editing.as_mut().map(|e| &mut e.edit);
+        }
+        if self.standin.as_ref().is_none_or(|(b, _)| b != id) {
+            let text = self.block(id).filter(|b| editable(b))?.kind.text()?.clone();
+            self.standin = Some((id.to_owned(), editor::to_edit(&text, self.dark.get())));
+        }
+        self.standin.as_mut().map(|(_, e)| e)
+    }
+
+    /// A field took or lost focus: open its block for editing, or save it.
+    pub fn field_focus(&mut self, id: &str, focused: bool) {
+        let mine = self.editing.as_ref().is_some_and(|e| e.block == id);
+        if !focused {
+            if mine {
+                self.commit_edit();
+            }
+            return;
+        }
+        if mine {
+            return;
+        }
+        let pressed = match self.standin.take() {
+            Some((b, e)) if b == id => Some(e),
+            _ => None,
+        };
+        let caret = pressed.as_ref().map(|e| (e.anchor, e.focus));
+        if self.open_editor(id, Caret::End)
+            && let (Some((anchor, focus)), Some(e)) = (caret, self.editing.as_mut())
+        {
+            e.edit.set_selection(anchor, focus);
+        }
+    }
+
+    /// Starts editing a block's text with the caret at `caret`, saving any other block first.
+    /// False when the editor can't hold the block's text.
+    pub fn open_editor(&mut self, block: &str, caret: Caret) -> bool {
+        if self.editing.as_ref().is_some_and(|e| e.block == block) {
+            return true;
+        }
+        self.commit_edit();
+        self.commit_title();
+        self.menu = None;
+        let Some(text) = self
+            .block(block)
+            .filter(|b| editable(b))
+            .and_then(|b| b.kind.text().cloned())
+        else {
+            return false;
+        };
+        let mut edit = editor::to_edit(&text, self.dark.get());
+        match caret {
+            Caret::Start => edit.set_caret(0),
+            Caret::End => edit.set_caret(edit.text.len()),
+            Caret::At(i) => edit.set_caret(i),
+        }
+        edit.focused = true;
+        self.editing = Some(Editing {
+            block: block.to_owned(),
+            before: editor::from_edit(&edit),
+            edit,
+        });
+        true
+    }
+
+    /// Writes the block being edited back into the page and to Notion, if it changed.
+    pub fn commit_edit(&mut self) {
+        let Some(Editing {
+            block,
+            edit,
+            before,
+        }) = self.editing.take()
+        else {
+            return;
+        };
+        let text = editor::from_edit(&edit);
+        if text != before {
+            self.set_block_text(&block, text);
+        }
+    }
+
+    /// Escape: saves the block and leaves it, as Notion selects it.
+    pub fn leave_edit(&mut self, tx: &mut Tx) {
+        self.commit_edit();
+        tx.blur();
+    }
+
+    /// Puts `text` in block `id`, here and in Notion.
+    fn set_block_text(&mut self, id: &str, text: Text) {
+        let Some(b) = self
+            .current_blocks_mut()
+            .and_then(|bs| notion::find_block_mut(bs, id))
+        else {
+            return;
+        };
+        let Some(kind) = b.kind.api_name() else {
+            return;
+        };
+        if b.kind.text() == Some(&text) {
+            return;
+        }
+        if let Some(t) = b.kind.text_mut() {
+            *t = text.clone();
+        }
+        self.send(Job::Edit {
+            block: id.to_owned(),
+            kind,
+            text,
+        });
+    }
+
+    /// Keys the field gets before its editor: the ones that cross from block to block.
+    pub fn field_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(e) = &self.editing else {
+            return false;
+        };
+        let m = ev.mods;
+        let plain = !m.cmd && !m.ctrl && !m.alt && !m.logo && !m.shift;
+        let (a, b) = e.edit.range();
+        let collapsed = a == b;
+        let (at, len) = (e.edit.focus, e.edit.text.len());
+        match ev.key {
+            Key::Enter if m.cmd && !m.shift && !m.alt => {
+                self.toggle_editing_todo();
+                true
+            }
+            Key::Escape if plain => {
+                self.leave_edit(tx);
+                true
+            }
+            Key::Backspace if plain && collapsed && at == 0 => self.backspace_at_start(tx),
+            Key::Delete if plain && collapsed && at == len => self.delete_at_end(),
+            Key::Up if plain && collapsed && self.caret_on_edge(false) => self.step(false, tx),
+            Key::Down if plain && collapsed && self.caret_on_edge(true) => self.step(true, tx),
+            Key::Left if plain && collapsed && at == 0 => self.step(false, tx),
+            Key::Right if plain && collapsed && at == len => self.step(true, tx),
+            Key::Tab if !m.cmd && !m.ctrl && !m.alt => {
+                if m.shift {
+                    self.outdent();
+                } else {
+                    self.indent();
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the caret sits on the field's first line (or last, for `down`), as last drawn.
+    fn caret_on_edge(&self, down: bool) -> bool {
+        let Some(e) = &self.editing else {
+            return false;
+        };
+        let [_, fy, _, fh] = self.field_rect.get();
+        match self.caret.get() {
+            Some([_, y, _, h]) if fh > 0.0 => {
+                if down {
+                    y + h > fy + fh - h * 0.5
+                } else {
+                    y < fy + h * 0.5
+                }
+            }
+            _ => e.edit.focus == if down { e.edit.text.len() } else { 0 },
+        }
+    }
+
+    /// Moves the caret into the next text block down (at its start) or up (at its end). Past
+    /// the last one, down goes to the page's new line.
+    fn step(&mut self, down: bool, tx: &mut Tx) -> bool {
+        let Some(cur) = self.editing_id() else {
+            return false;
+        };
+        let order: Vec<String> = self
+            .reading_order()
+            .into_iter()
+            .filter(|b| editable(b))
+            .map(|b| b.id.clone())
+            .collect();
+        let Some(i) = order.iter().position(|id| *id == cur) else {
+            return false;
+        };
+        let next = if down {
+            order.get(i + 1)
+        } else {
+            i.checked_sub(1).and_then(|j| order.get(j))
+        };
+        match next.cloned() {
+            Some(id) => self.open_editor(&id, if down { Caret::Start } else { Caret::End }),
+            None if down && self.draft_after.is_none() => {
+                self.commit_edit();
+                self.draft.focused = true;
+                tx.focus("draft", false);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Up, Left or Backspace at the start of the page's new line goes back into the text above.
+    pub fn draft_key(&mut self, ev: &KeyEvent) -> bool {
+        let m = ev.mods;
+        if m.cmd || m.ctrl || m.alt || m.logo || m.shift || self.draft.focus != 0 {
+            return false;
+        }
+        let back = match ev.key {
+            Key::Up | Key::Left => true,
+            Key::Backspace => self.draft.text.is_empty(),
+            _ => false,
+        };
+        if !back {
+            return false;
+        }
+        let target = match &self.draft_after {
+            Some(id) => Some(id.clone()),
+            None => self
+                .reading_order()
+                .into_iter()
+                .rev()
+                .find(|b| editable(b))
+                .map(|b| b.id.clone()),
+        };
+        let Some(id) = target else { return false };
+        if self.draft.text.trim().is_empty() {
+            self.draft_after = None;
+        }
+        self.draft.focused = false;
+        self.open_editor(&id, Caret::End)
+    }
+
+    fn toggle_editing_todo(&mut self) {
+        let Some(id) = self.editing_id() else { return };
+        if let Some(BlockKind::Todo { checked, .. }) = self.block(&id).map(|b| &b.kind) {
+            let checked = !*checked;
+            self.set_checked(&id, checked);
+        }
+    }
+
+    /// Return: the text after the caret goes into a new block below, which takes the caret.
+    /// Lists and to-dos continue as lists and to-dos; an empty one turns into text. Return at
+    /// the start of a line opens an empty line above it instead.
+    pub fn split_block(&mut self, tx: &mut Tx) {
+        let (Some(page), Some(mut e)) = (self.current.clone(), self.editing.take()) else {
+            return;
+        };
+        e.edit.insert("");
+        let (at, len) = (e.edit.focus, e.edit.text.len());
+        let head = editor::from_range(&e.edit, 0..at);
+        let tail = editor::from_range(&e.edit, at..len);
+        let id = e.block.clone();
+        let Some(b) = self.block(&id).cloned() else {
+            return;
+        };
+        let plainish = matches!(b.kind, BlockKind::Paragraph(_) | BlockKind::Heading { .. });
+        if head.is_empty() && tail.is_empty() && !plainish {
+            self.editing = Some(e);
+            self.turn_into(&id, "paragraph", tx.clock());
+            return;
+        }
+        let next_kind = match b.kind {
+            BlockKind::Bulleted(_) => "bulleted_list_item",
+            BlockKind::Numbered(_) => "numbered_list_item",
+            BlockKind::Todo { .. } => "to_do",
+            BlockKind::Toggle(_) => "toggle",
+            _ => "paragraph",
+        };
+        let temp = self.next_temp();
+        let Some(blocks) = self.current_blocks_mut() else {
+            return;
+        };
+        let Some(path) = notion::block_path(blocks, &id) else {
+            return;
+        };
+        let i = path[path.len() - 1];
+        let (list, owner) = notion::list_at(blocks, &path);
+        let parent = owner.unwrap_or_else(|| page.clone());
+        if at == 0 && !tail.is_empty() && i > 0 {
+            let above = list[i - 1].id.clone();
+            let kind = if plainish { "paragraph" } else { next_kind };
+            let new = NewBlock::of_kind(kind, Text::default());
+            list.insert(i, new.local(temp.clone()));
+            self.editing = Some(e);
+            self.send(Job::Append {
+                page,
+                parent,
+                new,
+                after: Some(above),
+                temp,
+            });
+            return;
+        }
+        let new = if at == 0 {
+            NewBlock::like(&b, tail)
+        } else {
+            Some(NewBlock::of_kind(next_kind, tail))
+        };
+        let Some(new) = new else {
+            self.editing = Some(e);
+            return;
+        };
+        list.insert(i + 1, new.local(temp.clone()));
+        if head != e.before {
+            self.set_block_text(&id, head);
+        }
+        self.send(Job::Append {
+            page,
+            parent,
+            new,
+            after: Some(id),
+            temp: temp.clone(),
+        });
+        self.open_editor(&temp, Caret::Start);
+    }
+
+    /// Backspace at a block's start: a list item, to-do, heading, quote, toggle or callout turns
+    /// into text first; text joins the block above, and an empty line under something that
+    /// holds no text (a divider, an image) goes.
+    fn backspace_at_start(&mut self, tx: &mut Tx) -> bool {
+        let Some(id) = self.editing_id() else {
+            return false;
+        };
+        let Some(b) = self.block(&id) else {
+            return false;
+        };
+        if !matches!(b.kind, BlockKind::Paragraph(_)) {
+            self.turn_into(&id, "paragraph", tx.clock());
+            return true;
+        }
+        if !b.children.is_empty() {
+            return true;
+        }
+        let order = self.reading_order();
+        let Some(i) = order.iter().position(|b| b.id == id) else {
+            return false;
+        };
+        let Some(above) = i.checked_sub(1).map(|j| order[j]) else {
+            return false;
+        };
+        let above_id = above.id.clone();
+        let joins = editable(above);
+        let Some(e) = self.editing.take() else {
+            return false;
+        };
+        let text = editor::from_edit(&e.edit);
+        if !joins {
+            if text.is_empty() {
+                self.delete_block(&id);
+            } else {
+                self.editing = Some(e);
+            }
+            return true;
+        }
+        self.delete_block(&id);
+        self.join_into(&above_id, text);
+        true
+    }
+
+    /// Delete at a block's end pulls the text block below up into it.
+    fn delete_at_end(&mut self) -> bool {
+        let Some(id) = self.editing_id() else {
+            return false;
+        };
+        let order = self.reading_order();
+        let Some(i) = order.iter().position(|b| b.id == id) else {
+            return false;
+        };
+        let Some(below) = order.get(i + 1) else {
+            return false;
+        };
+        if !editable(below) || !below.children.is_empty() {
+            return true;
+        }
+        let below_id = below.id.clone();
+        let text = below.kind.text().cloned().unwrap_or_default();
+        let Some(e) = self.editing.take() else {
+            return false;
+        };
+        let at = e.edit.focus;
+        let mut joined = editor::from_edit(&e.edit);
+        for r in text.0 {
+            joined.push(r);
+        }
+        self.delete_block(&below_id);
+        self.set_block_text(&id, joined);
+        self.open_editor(&id, Caret::At(at));
+        true
+    }
+
+    /// Adds `text` to the end of block `id` and edits it with the caret where they meet.
+    fn join_into(&mut self, id: &str, text: Text) {
+        let Some(mut joined) = self.block(id).and_then(|b| b.kind.text()).cloned() else {
+            return;
+        };
+        let at = editor::to_edit(&joined, self.dark.get()).text.len();
+        for r in text.0 {
+            joined.push(r);
+        }
+        self.set_block_text(id, joined);
+        self.open_editor(id, Caret::At(at));
+    }
+
+    /// Tab: the block moves inside the one above it, as its last child.
+    fn indent(&mut self) {
+        let (Some(page), Some(id)) = (self.current.clone(), self.editing_id()) else {
+            return;
+        };
+        let Some(blocks) = self.current_blocks() else {
+            return;
+        };
+        let Some(path) = notion::block_path(blocks, &id) else {
+            return;
+        };
+        let i = path[path.len() - 1];
+        if i == 0 {
+            return;
+        }
+        let mut up = path.clone();
+        up[path.len() - 1] = i - 1;
+        let Some(above) = block_at(blocks, &up) else {
+            return;
+        };
+        if !above.takes_children() {
+            return;
+        }
+        let above_id = above.id.clone();
+        let folds = matches!(
+            above.kind,
+            BlockKind::Toggle(_) | BlockKind::Heading { toggle: true, .. }
+        );
+        if folds {
+            self.open_toggles.insert(above_id.clone());
+        }
+        self.move_editing(&page, &path, Some(above_id), None);
+    }
+
+    /// Shift+Tab: a nested block moves out of its parent, to just below it.
+    fn outdent(&mut self) {
+        let (Some(page), Some(id)) = (self.current.clone(), self.editing_id()) else {
+            return;
+        };
+        let Some(blocks) = self.current_blocks() else {
+            return;
+        };
+        let Some(path) = notion::block_path(blocks, &id) else {
+            return;
+        };
+        if path.len() < 2 {
+            return;
+        }
+        let up = &path[..path.len() - 1];
+        let Some(parent) = block_at(blocks, up) else {
+            return;
+        };
+        if parent.kind.text().is_none() {
+            return;
+        }
+        let parent_id = parent.id.clone();
+        let grand =
+            (up.len() > 1).then(|| block_at(blocks, &up[..up.len() - 1]).map(|g| g.id.clone()));
+        let into = match grand {
+            Some(Some(g)) => Some(g),
+            Some(None) => return,
+            None => None,
+        };
+        self.move_editing(&page, &path, into, Some(parent_id));
+    }
+
+    /// Writes the block being edited (at `path`) again inside `into` (the page when `None`),
+    /// after `after` or at the end, and deletes the old one: the API can't move a block.
+    fn move_editing(
+        &mut self,
+        page: &str,
+        path: &[usize],
+        into: Option<String>,
+        after: Option<String>,
+    ) {
+        let Some(e) = self.editing.as_ref() else {
+            return;
+        };
+        let at = e.edit.focus;
+        let text = editor::from_edit(&e.edit);
+        let id = e.block.clone();
+        let Some(b) = self.block(&id) else { return };
+        if !b.children.is_empty() {
+            return;
+        }
+        let Some(new) = NewBlock::like(b, text) else {
+            return;
+        };
+        let temp = self.next_temp();
+        self.editing = None;
+        let Some(blocks) = self.current_blocks_mut() else {
+            return;
+        };
+        let (list, _) = notion::list_at(blocks, path);
+        list.remove(path[path.len() - 1]);
+        let local = new.local(temp.clone());
+        match (&into, &after) {
+            (Some(p), None) => {
+                if let Some(p) = notion::find_block_mut(blocks, p) {
+                    p.children.push(local);
+                }
+            }
+            (_, Some(a)) => {
+                if let Some(apath) = notion::block_path(blocks, a) {
+                    let (list, _) = notion::list_at(blocks, &apath);
+                    list.insert(apath[apath.len() - 1] + 1, local);
+                }
+            }
+            (None, None) => blocks.push(local),
+        }
+        self.send(Job::Replace {
+            page: page.to_owned(),
+            parent: into.unwrap_or_else(|| page.to_owned()),
+            old: id,
+            new,
+            after,
+            temp: temp.clone(),
+        });
+        self.open_editor(&temp, Caret::At(at));
+    }
+
+    /// "Turn into": Notion can't change a block's type, so a new block of the new type takes
+    /// the old one's place and the old one goes. A block being edited stays in the editor.
+    pub fn turn_into(&mut self, block: &str, kind: &'static str, now: f64) {
+        self.menu = None;
+        let Some(page) = self.current.clone() else {
+            return;
+        };
+        let Some(b) = self.block(block).cloned() else {
+            return;
+        };
+        if !b.children.is_empty() {
+            self.say(
+                "Notion can't change the type of a block with blocks inside it.",
+                now,
+            );
+            return;
+        }
+        let editing = self.editing.as_ref().filter(|e| e.block == block);
+        let caret = editing.map(|e| e.edit.focus);
+        let text = match (editing, &b.kind) {
+            (Some(e), _) => editor::from_edit(&e.edit),
+            (None, BlockKind::Code { code, .. }) => Text::plain(code.clone()),
+            (None, k) => k.text().cloned().unwrap_or_default(),
+        };
+        if caret.is_some() {
+            self.editing = None;
+        }
+        let mut new = NewBlock::like(&b, text.clone())
+            .filter(|n| n.kind == kind)
+            .unwrap_or_else(|| NewBlock::of_kind(kind, text));
+        new.kind = kind;
+        let temp = self.next_temp();
+        let Some(blocks) = self.current_blocks_mut() else {
+            return;
+        };
+        let Some(path) = notion::block_path(blocks, block) else {
+            return;
+        };
+        let (list, owner) = notion::list_at(blocks, &path);
+        list[path[path.len() - 1]] = new.local(temp.clone());
+        self.send(Job::Replace {
+            parent: owner.unwrap_or_else(|| page.clone()),
+            page,
+            old: block.to_owned(),
+            new,
+            after: Some(block.to_owned()),
+            temp: temp.clone(),
+        });
+        if let Some(at) = caret {
+            self.open_editor(&temp, Caret::At(at));
+        }
+    }
+}
+
+fn block_at<'a>(blocks: &'a [Block], path: &[usize]) -> Option<&'a Block> {
+    let (first, rest) = path.split_first()?;
+    let b = blocks.get(*first)?;
+    if rest.is_empty() {
+        Some(b)
+    } else {
+        block_at(&b.children, rest)
+    }
+}

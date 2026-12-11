@@ -12,7 +12,14 @@ On macOS use ⌘ where this says Ctrl.
 | Ctrl R | Reload the workspace and this page |
 | Ctrl Shift M | Show or hide comments |
 | Ctrl Shift B | Show or hide the sidebar |
-| Return (editing) | Save the line and open one below |
-| Escape (editing) | Stop editing without saving |
+| Return (editing) | Split the block at the caret; an empty list item becomes text |
+| Shift Return (editing) | Line break inside the block |
+| Backspace at a block's start | Turn into text, then join the block above |
+| Delete at a block's end | Join the block below |
+| ↑ ↓ ← → at a block's edge | Move into the next or previous block |
+| Tab, Shift Tab (editing) | Nest inside the block above, or move back out |
+| Ctrl Return (editing) | Tick or untick the to-do |
+| Ctrl B, Ctrl I, Ctrl U (editing) | Bold, italic, underline |
+| Escape (editing) | Save and leave the block |
 | Right-click a block | Block menu: turn into, delete |
 | Right-click a page in the sidebar | New page inside, rename, copy link, move to trash |

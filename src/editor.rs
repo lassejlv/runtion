@@ -81,6 +81,11 @@ pub fn to_edit(t: &Text, dark: bool) -> TextEdit {
 
 /// The text an editor holds, as Notion runs, without trailing whitespace.
 pub fn from_edit(edit: &TextEdit) -> Text {
+    from_range(edit, 0..edit.text.len())
+}
+
+/// The bytes `range` of what an editor holds, as Notion runs, without trailing whitespace.
+pub fn from_range(edit: &TextEdit, range: std::ops::Range<usize>) -> Text {
     let text = edit.text.as_str();
     let marks = edit.marks();
     let in_pill = |i: usize| {
@@ -88,9 +93,10 @@ pub fn from_edit(edit: &TextEdit) -> Text {
             .iter()
             .any(|m| matches!(m.mark, Mark::Pill(_)) && m.start < i && i < m.end)
     };
-    let mut cuts = vec![0, text.len()];
+    let (lo, hi) = (range.start.min(text.len()), range.end.min(text.len()));
+    let mut cuts = vec![lo, hi];
     cuts.extend(marks.iter().flat_map(|m| [m.start, m.end]));
-    cuts.retain(|&i| i <= text.len() && text.is_char_boundary(i) && !in_pill(i));
+    cuts.retain(|&i| (lo..=hi).contains(&i) && text.is_char_boundary(i) && !in_pill(i));
     cuts.sort_unstable();
     cuts.dedup();
     let mut out = Text::default();

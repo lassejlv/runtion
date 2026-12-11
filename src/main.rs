@@ -14,6 +14,7 @@ mod blocks;
 mod cache;
 mod database;
 mod demo;
+mod editing;
 mod editor;
 mod icons;
 mod notion;
@@ -237,6 +238,12 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Whether the window last drew dark, so the editor colours text for the theme on show.
     pub dark: std::cell::Cell<bool>,
+    /// A block's field that isn't being edited, holding a press's caret until its focus opens it.
+    pub standin: Option<(String, TextEdit)>,
+    /// The caret of the block being edited and where its field is, as last drawn, in window
+    /// points: whether Up and Down leave the block.
+    pub caret: std::cell::Cell<Option<[f32; 4]>>,
+    pub field_rect: rune::Live<[f32; 4]>,
     /// The top-level block under the pointer, which shows its handle.
     pub hover_block: Option<String>,
     pub title_edit: Option<TextEdit>,
@@ -296,6 +303,9 @@ impl App {
             draft_after: None,
             editing: None,
             dark: std::cell::Cell::new(true),
+            standin: None,
+            caret: std::cell::Cell::new(None),
+            field_rect: rune::Live::new([0.0; 4]),
             hover_block: None,
             title_edit: None,
             confirm_trash: None,
@@ -810,88 +820,6 @@ impl App {
         });
     }
 
-    /// Starts editing a block's text in place, saving any other block being edited first.
-    pub fn start_edit(&mut self, block: &str, tx: &mut Tx) {
-        if self.editing.as_ref().is_some_and(|e| e.block == block) {
-            return;
-        }
-        self.commit_edit();
-        self.commit_title();
-        self.menu = None;
-        if self.open_editor(block) {
-            tx.focus("editor", false);
-        }
-    }
-
-    /// Puts a block's text in the editor, caret at the end, if the editor can hold all of it.
-    fn open_editor(&mut self, block: &str) -> bool {
-        let dark = self.dark.get();
-        let text = self
-            .current_blocks_mut()
-            .and_then(|bs| notion::find_block_mut(bs, block))
-            .and_then(|b| b.kind.text().cloned())
-            .filter(notion::Text::is_editable);
-        let Some(text) = text else { return false };
-        let mut edit = editor::to_edit(&text, dark);
-        edit.focused = true;
-        self.editing = Some(Editing {
-            block: block.to_owned(),
-            before: editor::from_edit(&edit),
-            edit,
-        });
-        true
-    }
-
-    /// Writes the block being edited back into the page and to Notion, if it changed.
-    pub fn commit_edit(&mut self) {
-        let Some(Editing {
-            block,
-            edit,
-            before,
-        }) = self.editing.take()
-        else {
-            return;
-        };
-        let text = editor::from_edit(&edit);
-        if text == before {
-            return;
-        }
-        let Some(b) = self
-            .current_blocks_mut()
-            .and_then(|bs| notion::find_block_mut(bs, &block))
-        else {
-            return;
-        };
-        let kind = b.kind.api_name();
-        if let Some(t) = b.kind.text_mut() {
-            *t = text.clone();
-        }
-        if let Some(kind) = kind {
-            self.send(Job::Edit { block, kind, text });
-        }
-    }
-
-    /// Return in a block: saves it and opens a new line right below it, as Notion does.
-    pub fn edit_return(&mut self, tx: &mut Tx) {
-        let block = self.editing.as_ref().map(|e| e.block.clone());
-        self.commit_edit();
-        let Some(block) = block else { return };
-        let top_level = self.current_doc().and_then(|d| match &d.body {
-            Body::Page { blocks, .. } => Some(blocks.iter().any(|b| b.id == block)),
-            Body::Database { .. } => None,
-        });
-        if top_level == Some(true) {
-            self.draft = TextEdit::new("");
-            self.draft.focused = true;
-            self.draft_after = Some(block);
-            tx.focus("draft", false);
-        }
-    }
-
-    pub fn cancel_edit(&mut self) {
-        self.editing = None;
-    }
-
     /// Adds the draft as a block, after `draft_after` or at the end of the page, reading
     /// Markdown shortcuts ("# ", "- ", "[] ", "> ", "---") for its type.
     pub fn append_draft(&mut self, tx: &mut Tx) {
@@ -920,6 +848,7 @@ impl App {
             tx.focus("draft", false);
         }
         self.send(Job::Append {
+            parent: page.clone(),
             page,
             new,
             after,
@@ -939,40 +868,6 @@ impl App {
         }
         self.send(Job::Delete {
             block: block.to_owned(),
-        });
-    }
-
-    /// "Turn into": Notion can't change a block's type, so a new block of the new type takes
-    /// the old one's place and the old one goes.
-    pub fn turn_into(&mut self, block: &str, kind: &'static str) {
-        self.menu = None;
-        let Some(page) = self.current.clone() else {
-            return;
-        };
-        let temp = self.next_temp();
-        let Some(blocks) = self.current_blocks_mut() else {
-            return;
-        };
-        let Some(i) = blocks.iter().position(|b| b.id == block) else {
-            return;
-        };
-        let old = &blocks[i];
-        let checked = matches!(old.kind, BlockKind::Todo { checked: true, .. });
-        let text = match &old.kind {
-            BlockKind::Code { code, .. } => code.clone(),
-            k => k.text().map(notion::Text::to_plain).unwrap_or_default(),
-        };
-        let new = NewBlock {
-            kind,
-            text,
-            checked,
-        };
-        blocks[i] = new.local(temp.clone());
-        self.send(Job::Replace {
-            page,
-            old: block.to_owned(),
-            new,
-            temp,
         });
     }
 
@@ -1625,11 +1520,15 @@ impl App {
                 {
                     let keep_text = b.kind.text().cloned();
                     let mut placed = block.clone();
-                    if let (Some(t), Some(nt)) = (keep_text, placed.kind.text_mut())
-                        && t.to_plain() != nt.to_plain()
-                    {
+                    if let (Some(t), Some(nt)) = (keep_text, placed.kind.text_mut()) {
                         *nt = t;
                     }
+                    if let BlockKind::Todo { checked, .. } = &mut placed.kind
+                        && let BlockKind::Todo { checked: now, .. } = b.kind
+                    {
+                        *checked = now;
+                    }
+                    placed.children = std::mem::take(&mut b.children);
                     *b = placed;
                 }
                 if self.draft_after.as_deref() == Some(temp.as_str()) {
@@ -1955,7 +1854,7 @@ fn spec() -> AppSpec<App> {
             ("palette", |s| s.palette = Some(Palette::new(""))),
             ("palette-query", |s| s.palette = Some(Palette::new("dec"))),
             ("editing", |s| {
-                s.open_editor("h-p1");
+                s.open_editor("h-p1", editing::Caret::End);
             }),
             ("draft-after", |s| {
                 s.draft_after = Some("h-t2".into());

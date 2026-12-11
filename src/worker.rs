@@ -25,16 +25,22 @@ pub enum Job {
         kind: &'static str,
         text: Text,
     },
+    /// Adds `new` inside `parent` (the page or a block) after `after`, or at its end.
     Append {
         page: String,
+        parent: String,
         new: NewBlock,
         after: Option<String>,
         temp: String,
     },
+    /// Writes `new` inside `parent` after `after` (or at its end), then deletes `old`: how a
+    /// block changes type or moves, which the API can't do in place.
     Replace {
         page: String,
+        parent: String,
         old: String,
         new: NewBlock,
+        after: Option<String>,
         temp: String,
     },
     Delete {
@@ -184,24 +190,30 @@ impl Job {
             },
             Job::Append {
                 page,
+                parent,
                 new,
                 after,
                 temp,
             } => Job::Append {
                 page: r(page),
+                parent: r(parent),
                 new,
                 after: after.map(r),
                 temp,
             },
             Job::Replace {
                 page,
+                parent,
                 old,
                 new,
+                after,
                 temp,
             } => Job::Replace {
                 page: r(page),
+                parent: r(parent),
                 old: r(old),
                 new,
+                after: after.map(r),
                 temp,
             },
             Job::Delete { block } => Job::Delete { block: r(block) },
@@ -390,19 +402,22 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         }
         Job::Append {
             page,
+            parent,
             new,
             after,
             temp,
-        } => match client.append(&page, &new, after.as_deref()) {
+        } => match client.append(&parent, &new, after.as_deref()) {
             Ok(block) => Some(Done::Placed { page, temp, block }),
             Err(e) => failed(e),
         },
         Job::Replace {
             page,
+            parent,
             old,
             new,
+            after,
             temp,
-        } => match client.append(&page, &new, Some(&old)) {
+        } => match client.append(&parent, &new, after.as_deref()) {
             Ok(block) => {
                 let _ = client.delete_block(&old);
                 Some(Done::Placed { page, temp, block })

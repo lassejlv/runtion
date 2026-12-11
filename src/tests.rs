@@ -1340,6 +1340,11 @@ fn live_writes_round_trip() {
             Some(gallery.as_str()),
             "the cover sticks"
         );
+        assert_eq!(
+            c.edited_at(&page.id, Kind::Page)?,
+            doc.edited,
+            "a page reads as unchanged until it changes"
+        );
         assert_eq!(kinds, ["heading_1", "quote", "to_do"]);
         c.restore_block(&mid.id)?;
         let doc = c.open(&page.id, Kind::Page)?;

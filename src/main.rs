@@ -265,6 +265,11 @@ pub struct App {
     pub favorites: Vec<String>,
     /// Pages opened lately, newest first: what search shows before anything is typed.
     pub recent: Vec<String>,
+    /// When to look whether the open page changed in Notion, and when to sync the sidebar.
+    next_refresh: f64,
+    next_sync: f64,
+    /// A sync the app started itself, which shows no spinner and no error.
+    quiet_sync: bool,
     /// Pages with a font, small text, full width or lock of their own.
     pub page_looks: HashMap<String, style::PageLook>,
     /// The workspaces connected on this computer, each with its token in the vault: id and name.
@@ -361,6 +366,9 @@ impl App {
             hover_nav: None,
             favorites: Vec::new(),
             recent: Vec::new(),
+            next_refresh: 0.0,
+            next_sync: 0.0,
+            quiet_sync: false,
             page_looks: HashMap::new(),
             workspaces: Vec::new(),
             workspace: None,
@@ -605,6 +613,7 @@ impl App {
                     props: Vec::new(),
                     blocks: Vec::new(),
                 },
+                edited: String::new(),
             });
             match demo::doc(id).or(fallback) {
                 Some(d) => {
@@ -1198,6 +1207,7 @@ impl App {
                     props,
                     blocks: Vec::new(),
                 },
+                edited: String::new(),
             },
         );
         if self.worker.is_some() {
@@ -1839,6 +1849,7 @@ impl App {
                         self.set_workspace(Some(me.workspace_id.clone()));
                     }
                 }
+                self.quiet_sync = false;
                 self.sync = Sync::Ready;
                 self.offline = false;
                 let locals: Vec<Item> = self
@@ -1854,6 +1865,7 @@ impl App {
                 }
                 self.open_first();
             }
+            Done::SyncFailed(_) if self.quiet_sync => self.quiet_sync = false,
             Done::SyncFailed(e) => {
                 if self.items.is_empty() {
                     self.sync = Sync::Failed(e);
@@ -1877,7 +1889,8 @@ impl App {
                 }
                 let busy = self.current.as_deref() == Some(doc.id.as_str())
                     && (self.editing.is_some() || self.title_edit.is_some());
-                if busy {
+                let saving = seq == 0 && self.worker.as_ref().is_some_and(|w| !w.idle());
+                if busy || saving {
                     return;
                 }
                 let id = doc.id.clone();
@@ -1998,6 +2011,34 @@ impl App {
         }
     }
 
+    /// Picks up changes made in Notion: the open page when it changed there (never while
+    /// something here is being typed or saved), and the sidebar now and then.
+    fn refresh(&mut self, now: f64) {
+        let Some(w) = &self.worker else {
+            return;
+        };
+        let idle = w.idle();
+        if now >= self.next_refresh {
+            self.next_refresh = now + REFRESH_SECS;
+            let busy =
+                self.editing.is_some() || self.title_edit.is_some() || self.load == Load::Loading;
+            if let (false, true, Some(id)) = (busy, idle, self.current.clone())
+                && let Some(edited) = self.docs.get(&id).map(|d| d.edited.clone())
+                && !edited.is_empty()
+            {
+                let kind = self.kind_of(&id);
+                self.send(Job::Refresh { id, kind, edited });
+            }
+        }
+        if now >= self.next_sync {
+            if self.next_sync > 0.0 && self.sync == Sync::Ready && idle {
+                self.quiet_sync = true;
+                self.send(Job::Sync);
+            }
+            self.next_sync = now + SYNC_SECS;
+        }
+    }
+
     /// After a sync: keep the open page if it still exists, else the last one, else the first.
     fn open_first(&mut self) {
         let keep = self
@@ -2083,8 +2124,16 @@ fn setup(s: &mut App, waker: rune::Waker) {
     }
 }
 
+/// How often the open page and the sidebar look for changes made elsewhere.
+const REFRESH_SECS: f64 = 30.0;
+const SYNC_SECS: f64 = 300.0;
+
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    s.refresh(now);
+    if s.worker.is_some() {
+        wake_by(tx, (s.next_refresh - now).min(s.next_sync - now));
+    }
     if s.notice.as_ref().is_some_and(|(_, until)| now >= *until) {
         s.notice = None;
         changed = true;

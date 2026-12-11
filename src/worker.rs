@@ -18,6 +18,12 @@ pub enum Job {
         id: String,
         kind: Kind,
     },
+    /// Opens a page again if it changed in Notion since `edited`, quietly.
+    Refresh {
+        id: String,
+        kind: Kind,
+        edited: String,
+    },
     Check {
         block: String,
         checked: bool,
@@ -184,6 +190,8 @@ pub struct Worker {
     done: Arc<Mutex<Vec<Done>>>,
     waker: Waker,
     writes: mpsc::Sender<Job>,
+    /// Writes sent and not yet done: a page isn't reread while its changes are on the way.
+    pending: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Job {
@@ -352,7 +360,9 @@ impl Worker {
             done: Arc::default(),
             waker,
             writes,
+            pending: Arc::default(),
         };
+        let pending = Arc::clone(&w.pending);
         let (client, token, done, waker) = (
             Arc::clone(&w.client),
             Arc::clone(&w.token),
@@ -389,6 +399,7 @@ impl Worker {
                         }
                     }
                     let _ = page_of;
+                    pending.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                     if let Some(d) = answer {
                         done.lock().expect("worker results").push(d);
                         waker();
@@ -398,9 +409,19 @@ impl Worker {
         w
     }
 
+    /// Whether every write sent so far has reached Notion.
+    pub fn idle(&self) -> bool {
+        self.pending.load(std::sync::atomic::Ordering::SeqCst) == 0
+    }
+
     pub fn send(&self, job: Job) {
         if job.is_write() {
-            let _ = self.writes.send(job);
+            self.pending
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.writes.send(job).is_err() {
+                self.pending
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }
             return;
         }
         let client = Arc::clone(&self.client);
@@ -426,6 +447,13 @@ impl Worker {
                             post(Done::Synced { items, name, me });
                         }
                         Err(e) => post(Done::SyncFailed(e)),
+                    }
+                }
+                Job::Refresh { id, kind, edited } => {
+                    let changed = client.edited_at(&id, kind).is_ok_and(|e| e != edited);
+                    if changed && let Ok(doc) = client.open(&id, kind) {
+                        cache::save_doc(&token, &doc);
+                        post(Done::Opened { seq: 0, doc });
                     }
                 }
                 Job::Open { seq, id, kind } => {
@@ -596,6 +624,10 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             page,
             temp,
         }),
-        Job::Sync | Job::Open { .. } | Job::Comments { .. } | Job::Image { .. } => None,
+        Job::Sync
+        | Job::Open { .. }
+        | Job::Refresh { .. }
+        | Job::Comments { .. }
+        | Job::Image { .. } => None,
     }
 }

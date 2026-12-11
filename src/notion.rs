@@ -688,6 +688,9 @@ pub struct Doc {
     #[serde(default)]
     pub schema: Vec<Column>,
     pub body: Body,
+    /// When Notion last saw it change, to tell whether it's worth opening again.
+    #[serde(default)]
+    pub edited: String,
 }
 
 fn title_prop() -> String {
@@ -1249,6 +1252,20 @@ impl Client {
         Ok(out)
     }
 
+    /// When a page or database last changed in Notion: one small read, to check before
+    /// opening it again.
+    pub fn edited_at(&self, id: &str, kind: Kind) -> Result<String, String> {
+        let path = match kind {
+            Kind::Page => format!("pages/{id}"),
+            Kind::Database => format!("databases/{id}"),
+        };
+        let v = self.send("GET", &path, None)?;
+        Ok(v["last_edited_time"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    }
+
     pub fn open(&self, id: &str, kind: Kind) -> Result<Doc, String> {
         match kind {
             Kind::Page => self.page(id),
@@ -1287,6 +1304,10 @@ impl Client {
                 props,
                 blocks: self.children(id, 0)?,
             },
+            edited: p["last_edited_time"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 
@@ -1355,6 +1376,10 @@ impl Client {
             title_prop: title_prop(),
             schema: Vec::new(),
             body: Body::Database { columns, rows },
+            edited: d["last_edited_time"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 

@@ -99,6 +99,7 @@ fn page(id: &str, title: &str, icon: Option<&str>, blocks: Vec<Block>) -> Doc {
             props: Vec::new(),
             blocks,
         },
+        edited: String::new(),
     }
 }
 
@@ -175,6 +176,7 @@ pub fn doc(id: &str) -> Option<Doc> {
             title_prop: "Name".into(),
             schema: Vec::new(),
             body: Body::Database { columns: roadmap_columns(), rows: roadmap_rows() },
+            edited: String::new(),
         },
         "r1" | "r2" | "r3" | "r4" | "r5" => {
             let row = roadmap_rows().into_iter().find(|r| r.id == id)?;

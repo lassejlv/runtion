@@ -20,6 +20,7 @@ On macOS use ⌘ where this says Ctrl.
 | Tab, Shift Tab (editing) | Nest inside the block above, or move back out |
 | Ctrl Return (editing) | Tick or untick the to-do |
 | Ctrl B, Ctrl I, Ctrl U (editing) | Bold, italic, underline |
+| / (editing) | Block menu: type to filter, ↑ ↓ Return to pick |
 | Escape (editing) | Save and leave the block |
 | Right-click a block | Block menu: turn into, delete |
 | Right-click a page in the sidebar | New page inside, rename, copy link, move to trash |

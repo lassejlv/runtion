@@ -1,11 +1,116 @@
 //! Writing on a page as in Notion: every text block is a field, and Return, Backspace, Delete,
 //! the arrows and Tab move text and the caret from block to block.
 
-use rune::{Key, KeyEvent, TextEdit, Tx};
+use rune::{Icon, Key, KeyEvent, TextEdit, Tx};
 
 use crate::notion::{self, Block, BlockKind, Body, NewBlock, Text};
 use crate::worker::Job;
-use crate::{App, Editing, editor};
+use crate::{App, Editing, editor, icons};
+
+/// A row of the "/" menu: the block it makes (as the API names it), its name, other words
+/// that find it, and its icon.
+pub struct SlashItem {
+    pub kind: &'static str,
+    pub label: &'static str,
+    words: &'static str,
+    pub icon: &'static Icon,
+}
+
+pub static SLASH: [SlashItem; 13] = [
+    SlashItem {
+        kind: "paragraph",
+        label: "Text",
+        words: "plain paragraph",
+        icon: &icons::TYPE,
+    },
+    SlashItem {
+        kind: "heading_1",
+        label: "Heading 1",
+        words: "h1 title big",
+        icon: &icons::HEADING_1,
+    },
+    SlashItem {
+        kind: "heading_2",
+        label: "Heading 2",
+        words: "h2 subtitle medium",
+        icon: &icons::HEADING_2,
+    },
+    SlashItem {
+        kind: "heading_3",
+        label: "Heading 3",
+        words: "h3 small",
+        icon: &icons::HEADING_3,
+    },
+    SlashItem {
+        kind: "bulleted_list_item",
+        label: "Bulleted list",
+        words: "bullet ul unordered",
+        icon: &icons::LIST,
+    },
+    SlashItem {
+        kind: "numbered_list_item",
+        label: "Numbered list",
+        words: "number ol ordered",
+        icon: &icons::LIST_ORDERED,
+    },
+    SlashItem {
+        kind: "to_do",
+        label: "To-do list",
+        words: "todo task check checkbox",
+        icon: &icons::CHECK_SQUARE,
+    },
+    SlashItem {
+        kind: "toggle",
+        label: "Toggle list",
+        words: "collapse fold details",
+        icon: &icons::CARET_RIGHT,
+    },
+    SlashItem {
+        kind: "quote",
+        label: "Quote",
+        words: "blockquote citation",
+        icon: &icons::QUOTE,
+    },
+    SlashItem {
+        kind: "callout",
+        label: "Callout",
+        words: "info note box",
+        icon: &icons::INFO_SQUARE,
+    },
+    SlashItem {
+        kind: "divider",
+        label: "Divider",
+        words: "line separator rule hr",
+        icon: &icons::SEPARATOR_HORIZONTAL,
+    },
+    SlashItem {
+        kind: "page",
+        label: "Page",
+        words: "subpage new",
+        icon: &icons::FILE_TEXT,
+    },
+    SlashItem {
+        kind: "table_of_contents",
+        label: "Table of contents",
+        words: "toc outline headings",
+        icon: &icons::ALIGN_LEFT,
+    },
+];
+
+/// The "/" menu rows that every word of `query` starts a word of.
+pub fn slash_matches(query: &str) -> Vec<&'static SlashItem> {
+    let q = query.to_lowercase();
+    SLASH
+        .iter()
+        .filter(|item| {
+            let hay = format!("{} {} {}", item.label, item.words, item.kind).to_lowercase();
+            q.split_whitespace().all(|w| {
+                hay.split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+                    .any(|h| h.starts_with(w))
+            })
+        })
+        .collect()
+}
 
 /// Where the caret lands in a block that opens for editing.
 #[derive(Clone, Copy, Debug)]
@@ -171,8 +276,169 @@ impl App {
         });
     }
 
+    /// The "/" being typed in the block being edited, as Notion's menu reads it: where the
+    /// "/" is (at the start or after a space) and the words typed after it.
+    pub fn slash_query(&self) -> Option<(usize, String)> {
+        let e = self.editing.as_ref()?;
+        let (a, b) = e.edit.range();
+        if a != b {
+            return None;
+        }
+        let before = e.edit.text.get(..b)?;
+        let at = before.rfind('/')?;
+        let query = &before[at + 1..];
+        if query.len() > 24 || query.contains('\n') || query.starts_with(' ') {
+            return None;
+        }
+        if at > 0 && !before[..at].ends_with(char::is_whitespace) {
+            return None;
+        }
+        if self
+            .slash_closed
+            .as_ref()
+            .is_some_and(|(blk, p)| *blk == e.block && *p == at)
+        {
+            return None;
+        }
+        Some((at, query.to_owned()))
+    }
+
+    /// The "/" menu's rows and its highlighted one, while it's open.
+    pub fn slash_menu(&self) -> Option<(Vec<&'static SlashItem>, usize)> {
+        let (_, query) = self.slash_query()?;
+        let items = slash_matches(&query);
+        if items.is_empty() {
+            return None;
+        }
+        let active = if self.slash_active.0 == query {
+            self.slash_active.1.min(items.len() - 1)
+        } else {
+            0
+        };
+        Some((items, active))
+    }
+
+    pub fn slash_hover(&mut self, i: usize) {
+        if let Some((_, query)) = self.slash_query() {
+            self.slash_active = (query, i);
+        }
+    }
+
+    pub fn close_slash(&mut self) {
+        if let (Some((at, _)), Some(id)) = (self.slash_query(), self.editing_id()) {
+            self.slash_closed = Some((id, at));
+        }
+    }
+
+    /// Keys the "/" menu takes while it's open: Up and Down pick, Return or Tab makes the
+    /// block, Escape closes it and leaves the text.
+    fn slash_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some((items, active)) = self.slash_menu() else {
+            return false;
+        };
+        let m = ev.mods;
+        if m.cmd || m.ctrl || m.alt || m.logo {
+            return false;
+        }
+        let n = items.len();
+        match ev.key {
+            Key::Up | Key::Down => {
+                let next = if ev.key == Key::Down {
+                    (active + 1) % n
+                } else {
+                    (active + n - 1) % n
+                };
+                self.slash_hover(next);
+                true
+            }
+            Key::Enter | Key::Tab if !m.shift => {
+                self.apply_slash(items[active].kind, tx);
+                true
+            }
+            Key::Escape => {
+                self.close_slash();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Makes the block picked in the "/" menu. The "/" and what was typed after it go. In an
+    /// empty line the line itself becomes the new block; otherwise the new one goes below.
+    pub fn apply_slash(&mut self, kind: &'static str, tx: &mut Tx) {
+        let Some((at, _)) = self.slash_query() else {
+            return;
+        };
+        let Some(e) = self.editing.as_mut() else {
+            return;
+        };
+        let end = e.edit.focus;
+        e.edit.set_selection(at, end);
+        e.edit.insert("");
+        let id = e.block.clone();
+        let empty = editor::from_edit(&e.edit).is_empty();
+        let current = self.block(&id).and_then(|b| b.kind.api_name());
+        match kind {
+            "page" => {
+                self.commit_edit();
+                if empty {
+                    self.delete_block(&id);
+                }
+                self.new_page(tx);
+            }
+            "divider" | "table_of_contents" => {
+                self.commit_edit();
+                let Some(made) = self.insert_after(&id, NewBlock::of_kind(kind, Text::default()))
+                else {
+                    return;
+                };
+                let line = self.insert_after(&made, NewBlock::paragraph(""));
+                if empty {
+                    self.delete_block(&id);
+                }
+                if let Some(line) = line {
+                    self.open_editor(&line, Caret::Start);
+                }
+            }
+            _ if empty => {
+                if current != Some(kind) {
+                    self.turn_into(&id, kind, tx.clock());
+                }
+            }
+            _ => {
+                self.commit_edit();
+                if let Some(made) = self.insert_after(&id, NewBlock::of_kind(kind, Text::default()))
+                {
+                    self.open_editor(&made, Caret::Start);
+                }
+            }
+        }
+    }
+
+    /// Puts `new` right after block `id`, beside it in the same parent, here and in Notion,
+    /// and returns the id it has until Notion answers.
+    fn insert_after(&mut self, id: &str, new: NewBlock) -> Option<String> {
+        let page = self.current.clone()?;
+        let temp = self.next_temp();
+        let blocks = self.current_blocks_mut()?;
+        let path = notion::block_path(blocks, id)?;
+        let (list, owner) = notion::list_at(blocks, &path);
+        list.insert(path[path.len() - 1] + 1, new.local(temp.clone()));
+        self.send(Job::Append {
+            parent: owner.unwrap_or_else(|| page.clone()),
+            page,
+            new,
+            after: Some(id.to_owned()),
+            temp: temp.clone(),
+        });
+        Some(temp)
+    }
+
     /// Keys the field gets before its editor: the ones that cross from block to block.
     pub fn field_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.slash_key(ev, tx) {
+            return true;
+        }
         let Some(e) = &self.editing else {
             return false;
         };
@@ -301,7 +567,7 @@ impl App {
     /// Lists and to-dos continue as lists and to-dos; an empty one turns into text. Return at
     /// the start of a line opens an empty line above it instead.
     pub fn split_block(&mut self, tx: &mut Tx) {
-        let (Some(page), Some(mut e)) = (self.current.clone(), self.editing.take()) else {
+        let Some(mut e) = self.editing.take() else {
             return;
         };
         e.edit.insert("");
@@ -325,29 +591,19 @@ impl App {
             BlockKind::Toggle(_) => "toggle",
             _ => "paragraph",
         };
-        let temp = self.next_temp();
-        let Some(blocks) = self.current_blocks_mut() else {
-            return;
-        };
-        let Some(path) = notion::block_path(blocks, &id) else {
-            return;
-        };
-        let i = path[path.len() - 1];
-        let (list, owner) = notion::list_at(blocks, &path);
-        let parent = owner.unwrap_or_else(|| page.clone());
-        if at == 0 && !tail.is_empty() && i > 0 {
-            let above = list[i - 1].id.clone();
+        let above = self.current_blocks().and_then(|bs| {
+            let mut path = notion::block_path(bs, &id)?;
+            let last = path.len() - 1;
+            path[last] = path[last].checked_sub(1)?;
+            block_at(bs, &path).map(|b| b.id.clone())
+        });
+        if at == 0
+            && !tail.is_empty()
+            && let Some(above) = above
+        {
             let kind = if plainish { "paragraph" } else { next_kind };
-            let new = NewBlock::of_kind(kind, Text::default());
-            list.insert(i, new.local(temp.clone()));
             self.editing = Some(e);
-            self.send(Job::Append {
-                page,
-                parent,
-                new,
-                after: Some(above),
-                temp,
-            });
+            self.insert_after(&above, NewBlock::of_kind(kind, Text::default()));
             return;
         }
         let new = if at == 0 {
@@ -359,18 +615,12 @@ impl App {
             self.editing = Some(e);
             return;
         };
-        list.insert(i + 1, new.local(temp.clone()));
         if head != e.before {
             self.set_block_text(&id, head);
         }
-        self.send(Job::Append {
-            page,
-            parent,
-            new,
-            after: Some(id),
-            temp: temp.clone(),
-        });
-        self.open_editor(&temp, Caret::Start);
+        if let Some(made) = self.insert_after(&id, new) {
+            self.open_editor(&made, Caret::Start);
+        }
     }
 
     /// Backspace at a block's start: a list item, to-do, heading, quote, toggle or callout turns

@@ -16,7 +16,10 @@ A page is one long piece of text, as in Notion. Click anywhere in a paragraph, h
 | **↑ ↓ ← →** | Move into the next or previous block at the edges of a block; ↑ on the page's last line goes back up |
 | **Tab** / **Shift+Tab** | Nest the block inside the one above, or move it back out |
 | **Ctrl/⌘ Return** | Ticks or unticks the to-do |
+| **/** | Opens the block menu: text, headings, lists, to-do, toggle, quote, callout, divider, page, table of contents. Type to filter, ↑ ↓ to pick, Return to apply, Escape to close |
 | **Escape** | Saves and leaves the block |
+
+Pick from the **/** menu in an empty line and the line becomes that block; on a line with text, the new block goes below it.
 
 Notion's API can't move a block or change its type, so Tab, Shift+Tab and Backspace on a list item write the block again in its new place and delete the old one. A block with blocks inside it stays where it is: move its children first.
 

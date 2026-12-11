@@ -3,15 +3,15 @@
 use rune::text::{Link, Span};
 use rune::tok::TextStyle;
 use rune::{
-    Color, Cursor, El, KeyEvent, PillStyle, RichStyle, SurfaceFit, Tx, col, el, icon, rich, row,
-    spacer, text, text_input,
+    Align, Color, Cursor, El, KeyEvent, PillStyle, RichStyle, Side, SurfaceFit, Tx, col, el, icon,
+    rich, row, spacer, text, text_input,
 };
 use rune_kit::{
     Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem, Placement, Popover,
-    Spinner, context_menu,
+    PopupItem, PopupList, Spinner, context_menu,
 };
 
-use crate::editing::editable;
+use crate::editing::{SLASH, editable};
 use crate::notion::{
     Atom, Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text,
 };
@@ -81,6 +81,7 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     if s.draft_after.is_none() {
         c = c.child(draft(s, look, blocks.is_empty()));
     }
+    slash_menu(s, look, layer);
     let at = match &s.menu {
         Some(MenuAt::Block(_, p)) => Some(*p),
         _ => None,
@@ -97,6 +98,51 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     let c = menu.min_width(200.0).build(k, layer);
     let band = d.cover.as_ref().map(|url| cover(s, url, look));
     reading_column_with(band, c)
+}
+
+/// Notion's "/" menu: under the caret while a "/" is being typed in a block, filtered by
+/// the words after it.
+fn slash_menu(s: &App, look: &Look, layer: &mut Vec<El>) {
+    let (Some((items, active)), Some([x, y, _, h])) = (s.slash_menu(), s.caret.get()) else {
+        return;
+    };
+    let k = &look.k;
+    layer.push(
+        el().key("slash-anchor")
+            .pin(Some(x), Some(y), None, None)
+            .size(1.0, h)
+            .a11y_hidden(),
+    );
+    let rows = items.iter().map(|item| {
+        PopupItem::new(item.kind, item.label).leading(
+            row()
+                .size(22.0, 22.0)
+                .center()
+                .radius(5.0)
+                .fill(look.wash())
+                .border(1.0, look.line())
+                .child(icon(item.icon, 14.0).color(look.muted())),
+        )
+    });
+    PopupList::new("slash-menu", "slash-anchor")
+        .label("Turn into or add a block")
+        .open(true)
+        .side(Side::Bottom)
+        .align(Align::Start)
+        .offset(4.0)
+        .width(240.0)
+        .max_height(320.0)
+        .non_blocking_dismiss(true)
+        .items(rows)
+        .active(Some(active))
+        .on_active(|s: &mut App, i| s.slash_hover(i))
+        .on_choose(|s: &mut App, id: &str, tx: &mut Tx| {
+            if let Some(item) = SLASH.iter().find(|i| i.kind == id) {
+                s.apply_slash(item.kind, tx);
+            }
+        })
+        .on_close(|s: &mut App| s.close_slash())
+        .build(k, layer);
 }
 
 fn numbering(blocks: &[Block], i: usize) -> usize {
@@ -679,7 +725,7 @@ fn block_text(s: &App, b: &Block, t: &Text, style: TextStyle, color: Color, look
         })
         .placeholder(
             if editing.is_some() {
-                "Write something…"
+                "Type '/' for commands"
             } else {
                 ""
             },

@@ -240,6 +240,10 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Whether the window last drew dark, so the editor colours text for the theme on show.
     pub dark: std::cell::Cell<bool>,
+    /// The "/" menu's highlighted row, for the query it was picked under.
+    pub slash_active: (String, usize),
+    /// A "/" menu closed with Escape: its block and where its "/" is.
+    pub slash_closed: Option<(String, usize)>,
     /// A block's field that isn't being edited, holding a press's caret until its focus opens it.
     pub standin: Option<(String, TextEdit)>,
     /// The caret of the block being edited and where its field is, as last drawn, in window
@@ -309,6 +313,8 @@ impl App {
             editing: None,
             dark: std::cell::Cell::new(true),
             standin: None,
+            slash_active: (String::new(), 0),
+            slash_closed: None,
             caret: std::cell::Cell::new(None),
             field_rect: rune::Live::new([0.0; 4]),
             hover_block: None,

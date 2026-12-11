@@ -1046,6 +1046,7 @@ fn comment_row(s: &App, c: &crate::notion::Comment, look: &Look, layer: &mut Vec
                 .item(
                     MenuItem::new("Edit")
                         .key("comment-edit")
+                        .icon(&icons::EDIT)
                         .on_select(move |s: &mut App| s.edit_comment(&eid)),
                 )
                 .item(

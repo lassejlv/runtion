@@ -324,6 +324,107 @@ fn up_from_the_new_line_goes_into_the_last_block() {
     );
 }
 
+fn type_text(rt: &mut Runtime<App>, s: &str) {
+    for c in s.chars() {
+        rt.key(KeyEvent {
+            key: Key::Text(c.to_string()),
+            mods: Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+    }
+    settle(rt);
+}
+
+/// A new empty text line below h-b1, being edited.
+fn empty_line(rt: &mut Runtime<App>) -> String {
+    tap(rt, "b-h-b1/text");
+    press(rt, Key::End, false);
+    press(rt, Key::Enter, false);
+    press(rt, Key::Backspace, false);
+    editing(rt).expect("a new line").to_owned()
+}
+
+#[test]
+fn slash_turns_an_empty_line_into_the_block_picked() {
+    let mut rt = runtime();
+    let line = empty_line(&mut rt);
+    assert!(matches!(
+        home_block(&rt, &line).kind,
+        BlockKind::Paragraph(_)
+    ));
+    type_text(&mut rt, "/h2");
+    assert!(
+        rt.find("slash-menu-content").is_some(),
+        "the menu opens under the caret"
+    );
+    let (items, active) = rt.state.slash_menu().expect("open");
+    assert_eq!(items[active].kind, "heading_2");
+    press(&mut rt, Key::Enter, false);
+    let now = editing(&rt).expect("still editing").to_owned();
+    let b = home_block(&rt, &now);
+    assert!(
+        matches!(b.kind, BlockKind::Heading { level: 2, .. }),
+        "{:?}",
+        b.kind
+    );
+    assert!(
+        b.kind.text().is_some_and(notion::Text::is_empty),
+        "the /h2 is gone"
+    );
+    assert!(rt.state.slash_menu().is_none());
+}
+
+#[test]
+fn slash_arrows_pick_and_escape_closes() {
+    let mut rt = runtime();
+    empty_line(&mut rt);
+    type_text(&mut rt, "/");
+    press(&mut rt, Key::Down, false);
+    let (items, active) = rt.state.slash_menu().expect("open");
+    assert_eq!(items[active].kind, "heading_1");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.slash_menu().is_none());
+    assert!(rt.state.editing.is_some(), "Escape only closes the menu");
+    assert_eq!(
+        rt.state.editing.as_ref().map(|e| e.edit.text.as_str()),
+        Some("/")
+    );
+}
+
+#[test]
+fn a_click_in_the_slash_menu_picks_the_row() {
+    let mut rt = runtime();
+    empty_line(&mut rt);
+    type_text(&mut rt, "/quo");
+    tap(&mut rt, "slash-menu-option-quote");
+    let now = editing(&rt).expect("still editing").to_owned();
+    assert!(matches!(home_block(&rt, &now).kind, BlockKind::Quote(_)));
+}
+
+#[test]
+fn slash_divider_goes_below_a_line_with_text() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-b1/text");
+    press(&mut rt, Key::End, false);
+    type_text(&mut rt, " /divider");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(
+        home_text(&rt, "h-b1").to_plain(),
+        "Read pages, databases, toggles, callouts, tables and code"
+    );
+    let order = home_order(&rt);
+    let i = order.iter().position(|id| id == "h-b1").expect("h-b1");
+    assert!(matches!(
+        home_block(&rt, &order[i + 1]).kind,
+        BlockKind::Divider
+    ));
+    assert_eq!(
+        editing(&rt),
+        Some(order[i + 2].as_str()),
+        "a new line below the divider"
+    );
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
@@ -756,6 +857,9 @@ fn live_writes_round_trip() {
         assert_eq!(doc.title, "Runtion write test, renamed");
         assert_eq!(kinds, ["heading_1", "quote", "to_do"]);
 
+        for kind in ["divider", "table_of_contents"] {
+            c.append(&page.id, &NewBlock::of_kind(kind, notion::Text::default()), None)?;
+        }
         let styled = c.append(&page.id, &NewBlock::paragraph("Styled"), None)?;
         let run = |text: &str| notion::Run {
             text: text.into(),

@@ -1718,6 +1718,7 @@ impl NewBlock {
                 language: "plain text".into(),
             },
             "divider" => BlockKind::Divider,
+            "table_of_contents" => BlockKind::TableOfContents,
             _ => BlockKind::Paragraph(t),
         };
         Block::new(id, kind)
@@ -1725,7 +1726,7 @@ impl NewBlock {
 
     fn to_json(&self) -> Value {
         let mut body = match self.kind {
-            "divider" => json!({}),
+            "divider" | "table_of_contents" => json!({}),
             "code" => json!({ "rich_text": self.text.to_api(), "language": "plain text" }),
             _ => json!({ "rich_text": self.text.to_api() }),
         };

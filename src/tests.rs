@@ -1688,7 +1688,28 @@ fn the_window_size_is_kept_once_it_settles() {
 
 #[test]
 fn the_menu_bar_has_file_view_and_go() {
-    assert_eq!(native_menus().len(), 11, "every shortcut reads");
+    assert_eq!(native_menus().len(), 12, "every shortcut reads");
+}
+
+#[test]
+fn settings_change_the_theme_and_new_pages() {
+    let mut rt = runtime();
+    tap(&mut rt, "user");
+    tap(&mut rt, "menu-settings");
+    assert!(rt.state.settings_open);
+    assert!(rt.find("settings").is_some());
+    tap(&mut rt, "set-small");
+    assert!(rt.state.default_look.small);
+    assert!(
+        rt.state.page_look("reading").small,
+        "pages without their own look follow it"
+    );
+    rt.state.set_theme(settings::Theme::Light);
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(!rt.state.dark.get(), "Light wins over a dark system");
+    tap(&mut rt, "settings-done");
+    assert!(!rt.state.settings_open);
 }
 
 #[test]

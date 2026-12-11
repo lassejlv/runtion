@@ -29,6 +29,7 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 - **Comments.** A side pane to read a page's comments, add one, and edit or delete your own (Ctrl/⌘ Shift M). Comment on a single block from its menu; blocks with comments show a count in the margin.
 - **Search.** Ctrl/⌘ K or P finds any page or database by title, and words on the pages opened this session, with a snippet of where. Before you type, it lists your recent pages.
 - **Back and forward** (Ctrl/⌘ [ and ]), **reload** (Ctrl/⌘ R), **sidebar** (Ctrl/⌘ Shift B).
+- **Settings** (Ctrl/⌘ ,): light, dark or the system's theme, translucency, the font, text size and width new pages get, whether launch reopens your tabs or the first page, and updates. The window opens at the size you left it, and on macOS the menu bar has File, View and Go.
 - **Live.** The open page checks every 30 seconds whether it changed in Notion and reloads if so (never while you're typing or saving), and the sidebar resyncs every 5 minutes.
 - **Offline.** The last copy of the workspace and each page you opened stays on disk, so the app starts on your pages at once and still shows them without a connection.
 - **Translucent window** over the desktop where the platform blurs (macOS, Windows 11, Wayland), solid elsewhere. Turn it off from the account menu.

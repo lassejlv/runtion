@@ -25,6 +25,7 @@ mod notion;
 mod paste;
 mod schema;
 mod secret;
+mod settings;
 mod style;
 mod tables;
 mod tabs;
@@ -57,6 +58,7 @@ static COMMENTS: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+shift+m").
 static NEW_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+t").expect("chord"));
 static CLOSE_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+w").expect("chord"));
 static NEXT_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("ctrl+tab").expect("chord"));
+static SETTINGS: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+,").expect("chord"));
 static PREV_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("ctrl+shift+tab").expect("chord"));
 
 const PREFS_ID: &str = "dev.runtion";
@@ -328,6 +330,12 @@ pub struct App {
     quiet_sync: bool,
     /// Pages with a font, small text, full width or lock of their own.
     pub page_looks: HashMap<String, style::PageLook>,
+    /// How pages without a look of their own appear, the theme, what opens at launch, and
+    /// whether the settings window is open.
+    pub default_look: style::PageLook,
+    pub theme: settings::Theme,
+    pub startup: settings::Startup,
+    pub settings_open: bool,
     /// The workspaces connected on this computer, each with its token in the vault: id and name.
     pub workspaces: Vec<(String, String)>,
     /// The one showing.
@@ -464,6 +472,10 @@ impl App {
             next_sync: 0.0,
             quiet_sync: false,
             page_looks: HashMap::new(),
+            default_look: style::PageLook::default(),
+            theme: settings::Theme::System,
+            startup: settings::Startup::LastPage,
+            settings_open: false,
             workspaces: Vec::new(),
             workspace: None,
             legacy_token: None,
@@ -562,6 +574,9 @@ impl App {
         s.favorites = prefs.get("favorites").unwrap_or_default();
         s.recent = prefs.get("recent").unwrap_or_default();
         s.page_looks = prefs.get("page_looks").unwrap_or_default();
+        s.default_look = prefs.get("default_look").unwrap_or_default();
+        s.theme = prefs.get("theme").unwrap_or_default();
+        s.startup = prefs.get("startup").unwrap_or_default();
         s.workspaces = prefs.get("workspaces").unwrap_or_default();
         s.workspace = prefs.get("workspace");
         let frame = prefs.get::<Frame>("window");
@@ -2654,13 +2669,14 @@ impl App {
         if keep {
             return;
         }
-        if self.restore_tabs() {
+        let home = self.startup == settings::Startup::Home;
+        if !home && self.restore_tabs() {
             return;
         }
         let first = self
             .prefs
             .get::<String>("last")
-            .filter(|id| self.item(id).is_some())
+            .filter(|id| !home && self.item(id).is_some())
             .or_else(|| self.children_of(None).first().map(|i| i.id.clone()));
         self.current = None;
         self.back.clear();
@@ -2836,6 +2852,10 @@ fn wake_by(tx: &mut Tx, secs: f64) {
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if SETTINGS.matches_tx(ev, tx) {
+        s.open_settings();
+        return true;
+    }
     if SEARCH.matches_tx(ev, tx) || SEARCH_P.matches_tx(ev, tx) {
         if s.palette.is_some() {
             s.palette = None;
@@ -3007,6 +3027,7 @@ fn spec() -> AppSpec<App> {
             ("code", |s| {
                 s.navigate("journal-dec-10", true);
             }),
+            ("settings", |s| s.settings_open = true),
             ("column-menu", |s| {
                 s.navigate("roadmap", true);
                 s.col_name = TextEdit::new("Owner");
@@ -3148,6 +3169,9 @@ fn native_menus() -> Vec<rune::MenuItem<App>> {
     use rune::MenuItem as Native;
     let key = |s: &str| s.parse::<rune::Shortcut>().expect("a menu shortcut");
     vec![
+        Native::new("Settings…", |s: &mut App, _: &mut Tx| s.open_settings())
+            .id("settings")
+            .key_equivalent(key("mod+comma")),
         Native::new("New Page", |s: &mut App, tx: &mut Tx| s.new_page(tx))
             .id("new-page")
             .menu("File")

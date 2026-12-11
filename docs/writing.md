@@ -130,3 +130,16 @@ To talk about one block, open its menu (the **⋮⋮** handle or a right-click) 
 ![Comments on a block](images/block-comments-dark.png)
 
 Hover a comment you wrote and use its **⋯** menu to **Edit** it (Return saves, Escape cancels) or **Delete** it. Notion's API only lets an integration change comments written through it. The menu shows on comments credited to you, and if Notion refuses one you wrote in Notion itself, a line at the bottom of the page says so.
+
+## Settings
+
+**Settings** (Ctrl , or ⌘, on macOS, and in the menu under your name) has:
+
+- **Theme**: follow the system, or always light or dark.
+- **Translucent window**: the desktop shows blurred through the window where the system draws it.
+- **Pages**: the font, small text and full width pages get unless you set them on the page itself.
+- **Open on launch**: the tabs you left open, or the workspace's first page.
+- **Updates**: install them automatically, or **Check now**.
+- **Workspace**: connect another one; switch between them from the top of the sidebar.
+
+![Settings](images/settings-light.png)

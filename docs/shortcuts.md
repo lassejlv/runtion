@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-On macOS use ⌘ where this says Ctrl. The macOS menu bar has the same commands under **File** (New Page, New Tab, Close Tab, Copy as Markdown, Reload), **View** (Search, Sidebar, Comments) and **Go** (Back, Forward).
+On macOS use ⌘ where this says Ctrl. The macOS menu bar has **Settings…** in the app menu and the same commands under **File** (New Page, New Tab, Close Tab, Copy as Markdown, Reload), **View** (Search, Sidebar, Comments) and **Go** (Back, Forward).
 
 The window opens at the size you left it, maximized if it was.
 
@@ -18,6 +18,7 @@ The window opens at the size you left it, maximized if it was.
 | Ctrl R | Reload the workspace and this page |
 | Ctrl Shift M | Show or hide comments |
 | Ctrl Shift B | Show or hide the sidebar |
+| Ctrl , | Settings |
 | Return (editing) | Split the block at the caret; an empty list item becomes text |
 | Shift Return (editing) | Line break inside the block |
 | Backspace at a block's start | Turn into text, then join the block above |

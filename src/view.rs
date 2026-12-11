@@ -210,7 +210,7 @@ pub fn shortcut(key: &str) -> String {
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
-    let dark = cx.system_dark();
+    let dark = s.is_dark(cx.system_dark());
     s.dark.set(dark);
     if !cx.is_full_screen() {
         let (w, h) = cx.window_size();
@@ -295,6 +295,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.confirm_prop.is_some() {
         delete_property_dialog(s, &look, &mut layer);
     }
+    crate::settings::settings_dialog(s, &look, &mut layer);
     if s.connect.is_some() {
         connect_dialog(s, &look, &mut layer);
     }
@@ -498,6 +499,13 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         .placement(Placement::TopStart)
         .min_width(220.0)
         .on_close(|s: &mut App| s.menu = None)
+        .item(
+            MenuItem::new("Settings")
+                .key("menu-settings")
+                .icon(&icons::SETTINGS)
+                .shortcut(shortcut(","))
+                .on_select(|s: &mut App| s.open_settings()),
+        )
         .item(
             MenuItem::new("Translucent window")
                 .key("menu-translucent")

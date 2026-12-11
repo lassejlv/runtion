@@ -74,7 +74,10 @@ pub fn cover_url(name: &str) -> String {
 
 impl App {
     pub fn page_look(&self, id: &str) -> PageLook {
-        self.page_looks.get(id).copied().unwrap_or_default()
+        self.page_looks
+            .get(id)
+            .copied()
+            .unwrap_or(self.default_look)
     }
 
     /// The open page's look.
@@ -102,7 +105,7 @@ impl App {
             self.commit_edit();
             self.commit_title();
         }
-        if look == PageLook::default() {
+        if look == self.default_look {
             self.page_looks.remove(&id);
         } else {
             self.page_looks.insert(id, look);

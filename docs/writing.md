@@ -28,6 +28,16 @@ Formatting stays as you type: bold, italic, underline, strikethrough, inline cod
 
 Two things stay read-only, because saving them would lose something: text with a background highlight, and mentions Notion's API can't write back, such as link previews. Open those in Notion from the **⋯** menu.
 
+## Code, equations and diagrams
+
+Code blocks are coloured by their language and written in place: click into the code, type, and press Escape or click away to save. Return starts a new line at the same indent and Tab indents by two spaces. The language at the top left lists Notion's languages; type to narrow them and press Return or pick one. **Copy** copies the code.
+
+A code block in Mermaid draws its diagram under the source (flowcharts, sequence, state, class and ER diagrams, gantt and pie charts, mind maps and more), and redraws as you type. Block equations show as math; click one to change its TeX underneath, and Escape saves it.
+
+Type `/code`, `/equation` or `/mermaid` on an empty line to add one.
+
+![Code, a Mermaid diagram and an equation](images/code-dark.png)
+
 ## Paste
 
 Paste one line and it goes in at the caret, keeping the formatting it was copied with. Paste several lines and each becomes a block, read as Markdown: `#` headings, `-` and `1.` lists, `[]` to-dos, `>` quotes, `---` dividers, fenced code blocks with their language, and **bold**, *italic*, `code`, ~~strikethrough~~ and [links](https://example.com) inside a line. The first line joins the text before the caret, and the text after the caret follows the last line. In an empty line, the pasted blocks replace it.

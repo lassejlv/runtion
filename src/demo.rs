@@ -161,7 +161,12 @@ pub fn doc(id: &str) -> Option<Doc> {
             ],
         ),
         "journal" => page("journal", "Journal", Some("📓"), vec![b("j-p", K::Paragraph(t("One page a day, written before lunch.")))]),
-        "journal-dec-10" => page("journal-dec-10", "December 10", None, vec![b("j10-p", K::Paragraph(t("Snow on the bikes this morning. Rewrote the sidebar twice and kept the second one.")))]),
+        "journal-dec-10" => page("journal-dec-10", "December 10", None, vec![
+            b("j10-p", K::Paragraph(t("Snow on the bikes this morning. Rewrote the sidebar twice and kept the second one."))),
+            b("j10-code", K::Code { code: "fn sync(client: &Client) -> Result<usize, String> {\n    let pages = client.workspace()?;\n    // Keep a copy for offline reading.\n    cache::save(&pages);\n    Ok(pages.len())\n}".into(), language: "rust".into() }),
+            b("j10-flow", K::Code { code: "graph LR\n  App -->|jobs| Worker\n  Worker -->|REST| Notion\n  Notion -->|pages| Worker\n  Worker -->|done| App".into(), language: "mermaid".into() }),
+            b("j10-eq", K::Equation("t_{sync} = \\frac{n_{pages}}{100} \\cdot 350\\,ms".into())),
+        ]),
         "journal-dec-09" => page("journal-dec-09", "December 9", None, vec![b("j9-p", K::Paragraph(t("Long walk, short list.")))]),
         "trip" => page("trip", "Trip to Lisbon", Some("✈️"), vec![
             b("tr-h", K::Heading { level: 2, text: t("Plan"), toggle: false }),

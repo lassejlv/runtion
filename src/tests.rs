@@ -1318,6 +1318,110 @@ fn inline_databases_draw_in_their_page() {
     assert_eq!(rt.state.current.as_deref(), Some("books"));
 }
 
+fn journal_block(rt: &Runtime<App>, id: &str) -> notion::Block {
+    match rt.state.docs.get("journal-dec-10").map(|d| &d.body) {
+        Some(notion::Body::Page { blocks, .. }) => {
+            notion::find_block(blocks, id).cloned().expect("the block")
+        }
+        _ => panic!("the journal page is open"),
+    }
+}
+
+fn open_journal() -> Runtime<App> {
+    let mut rt = app(AppSpec {
+        init: App::demo,
+        setup: None,
+        ..spec()
+    })
+    .headless_runtime((1180.0, 1400.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    settle(&mut rt);
+    rt.state.navigate("journal-dec-10", true);
+    rt.invalidate();
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn code_blocks_take_typing_tabs_and_a_language() {
+    let mut rt = open_journal();
+    let lines = |rt: &Runtime<App>| match journal_block(rt, "j10-code").kind {
+        BlockKind::Code { code, .. } => code,
+        k => panic!("{k:?}"),
+    };
+    let before = lines(&rt);
+    tap(&mut rt, "code-j10-code");
+    assert_eq!(
+        rt.state.code_edit.as_ref().map(|c| c.block.as_str()),
+        Some("j10-code")
+    );
+    press(&mut rt, Key::Enter, false);
+    press(&mut rt, Key::Tab, false);
+    type_text(&mut rt, "x");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.code_edit.is_none(), "Escape leaves the code");
+    let after = lines(&rt);
+    assert_eq!(
+        after.lines().count(),
+        before.lines().count() + 1,
+        "Return is a new line"
+    );
+    assert!(
+        after.contains("\n      x"),
+        "Return keeps the line's indent and Tab adds two spaces: {after:?}"
+    );
+
+    tap(&mut rt, "lang-menu-j10-code-trigger/lang");
+    assert_eq!(rt.state.menu, Some(MenuAt::CodeLang("j10-code".into())));
+    type_text(&mut rt, "pyth");
+    press(&mut rt, Key::Enter, false);
+    assert!(matches!(
+        journal_block(&rt, "j10-code").kind,
+        BlockKind::Code { language, .. } if language == "python"
+    ));
+    assert_eq!(rt.state.menu, None);
+}
+
+#[test]
+fn equations_change_under_their_math() {
+    let mut rt = open_journal();
+    tap(&mut rt, "math");
+    assert_eq!(
+        rt.state.code_edit.as_ref().map(|c| c.block.as_str()),
+        Some("j10-eq")
+    );
+    type_text(&mut rt, " + 1");
+    press(&mut rt, Key::Escape, false);
+    assert!(matches!(
+        journal_block(&rt, "j10-eq").kind,
+        BlockKind::Equation(e) if e.ends_with("ms + 1")
+    ));
+}
+
+#[test]
+fn slash_makes_code_blocks_ready_to_type() {
+    let mut rt = runtime();
+    let line = empty_line(&mut rt);
+    type_text(&mut rt, "/code");
+    press(&mut rt, Key::Enter, false);
+    let made = rt
+        .state
+        .code_edit
+        .as_ref()
+        .map(|c| c.block.clone())
+        .expect("the new code block is open");
+    assert!(
+        home_blocks(&rt).iter().all(|b| b.id != line),
+        "the empty line became it"
+    );
+    type_text(&mut rt, "let x = 1;");
+    press(&mut rt, Key::Escape, false);
+    assert!(matches!(
+        &home_block(&rt, &made).kind,
+        BlockKind::Code { code, .. } if code == "let x = 1;"
+    ));
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
@@ -1705,6 +1809,69 @@ fn comments_show_and_a_new_one_is_added() {
 }
 
 /// Every write against the real API, on a page made for the test and moved to the trash after.
+/// Code and equation blocks against Notion: `cargo test live_writes -- --ignored`.
+#[test]
+#[ignore = "talks to Notion"]
+fn live_writes_code() {
+    use notion::{Client, NewBlock, Text};
+    let c = Client::new(App::token().expect("NOTION_TOKEN"));
+    let host = c
+        .workspace()
+        .expect("the workspace loads")
+        .into_iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(&Parent::Page(host.id.clone()), "title", "Runtion code test")
+        .expect("a page is made");
+    let result = (|| -> Result<(), String> {
+        let code = c.append(
+            &page.id,
+            &NewBlock {
+                language: Some("plain text".into()),
+                ..NewBlock::of_kind("code", Text::default())
+            },
+            None,
+        )?;
+        let eq = c.append(
+            &page.id,
+            &NewBlock::of_kind("equation", Text::default()),
+            None,
+        )?;
+        c.patch_block(
+            &code.id,
+            &serde_json::json!({ "code": {
+                "rich_text": Text::plain("print(1)\n  print(2)").to_api(),
+                "language": "python",
+            } }),
+        )?;
+        c.patch_block(
+            &eq.id,
+            &serde_json::json!({ "equation": { "expression": "x^2" } }),
+        )?;
+        let notion::Body::Page { blocks, .. } = c.open(&page.id, Kind::Page)?.body else {
+            return Err("not a page".into());
+        };
+        assert!(
+            matches!(
+                &blocks[0].kind,
+                BlockKind::Code { code, language } if code == "print(1)\n  print(2)" && language == "python"
+            ),
+            "{:?}",
+            blocks[0].kind
+        );
+        assert!(
+            matches!(&blocks[1].kind, BlockKind::Equation(e) if e == "x^2"),
+            "{:?}",
+            blocks[1].kind
+        );
+        Ok(())
+    })();
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
+    result.expect("code and equations land");
+}
+
 /// Property changes against a real database: `cargo test live_writes -- --ignored`.
 #[test]
 #[ignore = "talks to Notion"]

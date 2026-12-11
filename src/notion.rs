@@ -1741,6 +1741,12 @@ impl Client {
             .map(drop)
     }
 
+    /// Changes a block with an update's `body`, such as `{"equation": {"expression": …}}`.
+    pub fn patch_block(&self, block: &str, body: &Value) -> Result<(), String> {
+        self.send("PATCH", &format!("blocks/{block}"), Some(body.clone()))
+            .map(drop)
+    }
+
     /// Changes a data source's properties: `props` maps a property's ID or name to its new
     /// definition, `{"name": …}` to rename it, or null to delete it.
     pub fn update_schema(&self, data_source: &str, props: &Value) -> Result<(), String> {
@@ -2060,6 +2066,7 @@ impl NewBlock {
             },
             "divider" => BlockKind::Divider,
             "table_of_contents" => BlockKind::TableOfContents,
+            "equation" => BlockKind::Equation(self.text.to_plain()),
             "image" => BlockKind::Image {
                 url: String::new(),
                 caption: String::new(),
@@ -2080,6 +2087,7 @@ impl NewBlock {
                 "rich_text": self.text.to_api(),
                 "language": self.language.as_deref().unwrap_or("plain text"),
             }),
+            "equation" => json!({ "expression": self.text.to_plain() }),
             _ => json!({ "rich_text": self.text.to_api() }),
         };
         if self.kind == "to_do" {

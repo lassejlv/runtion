@@ -122,6 +122,11 @@ pub static FILTER: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.17 5H17.83A1 1 0 0 1 18.59 6.65L14.12 11.86A.5.5 0 0 0 14 12.18V19A1 1 0 0 1 13 20H11A1 1 0 0 1 10 19V12.18A.5.5 0 0 0 9.88 11.86L5.41 6.65A1 1 0 0 1 6.17 5Z"/></g>"#,
 };
+pub static FLOWCHART: Icon = Icon {
+    name: "lunicons-flowchart",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="6" rx="1.5"/> <path d="M7 9V14A2 2 0 0 0 9 16H11"/> <path d="M16.71 11.71L20.29 15.29A1 1 0 0 1 20.29 16.71L16.71 20.29A1 1 0 0 1 15.29 20.29L11.71 16.71A1 1 0 0 1 11.71 15.29L15.29 11.71A1 1 0 0 1 16.71 11.71Z"/></g>"#,
+};
 pub static GRIP_VERTICAL: Icon = Icon {
     name: "lunicons-grip-vertical",
     view: 24.0,
@@ -246,6 +251,11 @@ pub static SIDEBAR_RIGHT: Icon = Icon {
     name: "lunicons-sidebar-right",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/> <path d="M15 4V20"/></g>"#,
+};
+pub static SIGMA: Icon = Icon {
+    name: "lunicons-sigma",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 5H7L12 12L7 19H17"/></g>"#,
 };
 pub static SORT_ASCENDING: Icon = Icon {
     name: "lunicons-sort-ascending",

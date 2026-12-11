@@ -12,6 +12,7 @@
 
 mod blocks;
 mod cache;
+mod code;
 mod database;
 mod demo;
 mod editing;
@@ -154,6 +155,8 @@ pub enum MenuAt {
     AddSort,
     /// A column header's menu, by column, and the header's + for a new property.
     Column(usize),
+    /// A code block's language menu.
+    CodeLang(String),
     AddProperty,
     /// The emoji picker for the page's icon.
     Icon,
@@ -373,6 +376,12 @@ pub struct App {
     pub images: HashMap<String, Result<Image, String>>,
     /// Child databases already asked whether they're inline, so each is asked once.
     pub asked_inline: HashSet<String>,
+    /// The code or equation block being written in, and the stand-in a code field takes its
+    /// first press with.
+    pub code_edit: Option<code::CodeEdit>,
+    pub code_standin: Option<(String, TextEdit)>,
+    /// Display math, drawn off the UI thread; it wakes the window when a render finishes.
+    pub math: rune_kit::math::Client,
     pub notice: Option<(String, f64)>,
     /// The code block whose Copy just ran, showing "Copied" until `copied_until`.
     pub copied: Option<String>,
@@ -463,6 +472,9 @@ impl App {
             db_filter: TextEdit::new(""),
             images: HashMap::new(),
             asked_inline: HashSet::new(),
+            code_edit: None,
+            code_standin: None,
+            math: rune_kit::math::Client::default(),
             notice: None,
             copied: None,
             copied_until: 0.0,
@@ -621,6 +633,7 @@ impl App {
             return;
         }
         self.commit_edit();
+        self.commit_code();
         self.commit_title();
         self.prop_edit = None;
         self.peek = None;
@@ -2577,6 +2590,7 @@ pub fn notion_page_id(url: &str) -> Option<String> {
 
 fn setup(s: &mut App, waker: rune::Waker) {
     s.image_cache = Some(ImageCache::new(waker.clone()));
+    s.math.set_waker(waker.clone());
     s.updates = Some(Updates {
         done: std::sync::Arc::default(),
         waker: waker.clone(),
@@ -2603,7 +2617,7 @@ const REFRESH_SECS: f64 = 30.0;
 const SYNC_SECS: f64 = 300.0;
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = s.math.changed();
     s.refresh(now);
     if s.worker.is_some() {
         wake_by(tx, (s.next_refresh - now).min(s.next_sync - now));
@@ -2818,6 +2832,9 @@ fn spec() -> AppSpec<App> {
                 s.close_filter();
                 s.add_filter(1, "status");
                 s.set_filter_value(1, "In progress");
+            }),
+            ("code", |s| {
+                s.navigate("journal-dec-10", true);
             }),
             ("column-menu", |s| {
                 s.navigate("roadmap", true);

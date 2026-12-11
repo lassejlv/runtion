@@ -118,6 +118,12 @@ pub enum Job {
         kind: Kind,
         emoji: Option<String>,
     },
+    /// Changes block `block` with a block update's `body`: a code block's code or language, an
+    /// equation's TeX.
+    Patch {
+        block: String,
+        body: serde_json::Value,
+    },
     /// Changes database `db`'s properties (its data source's `properties`), then reads it again.
     Schema {
         db: String,
@@ -250,6 +256,7 @@ impl Job {
                 | Job::SetProp { .. }
                 | Job::SetIcon { .. }
                 | Job::Schema { .. }
+                | Job::Patch { .. }
                 | Job::RemoveCover { .. }
                 | Job::AddComment { .. }
                 | Job::EditComment { .. }
@@ -268,6 +275,10 @@ impl Job {
             Job::Check { block, checked } => Job::Check {
                 block: r(block),
                 checked,
+            },
+            Job::Patch { block, body } => Job::Patch {
+                block: r(block),
+                body,
             },
             Job::Edit { block, kind, text } => Job::Edit {
                 block: r(block),
@@ -661,6 +672,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             .err()
             .and_then(failed),
         Job::RemoveCover { id, kind } => client.remove_cover(&id, kind).err().and_then(failed),
+        Job::Patch { block, body } => client.patch_block(&block, &body).err().and_then(failed),
         Job::Schema { db, source, props } => {
             let error = client.update_schema(&source, &props).err();
             let doc = client.open(&db, Kind::Database).ok();

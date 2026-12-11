@@ -17,7 +17,7 @@ pub struct SlashItem {
     pub icon: &'static Icon,
 }
 
-pub static SLASH: [SlashItem; 13] = [
+pub static SLASH: [SlashItem; 16] = [
     SlashItem {
         kind: "paragraph",
         label: "Text",
@@ -77,6 +77,24 @@ pub static SLASH: [SlashItem; 13] = [
         label: "Callout",
         words: "info note box",
         icon: &icons::INFO_SQUARE,
+    },
+    SlashItem {
+        kind: "code",
+        label: "Code",
+        words: "snippet program fence",
+        icon: &icons::CODE,
+    },
+    SlashItem {
+        kind: "equation",
+        label: "Block equation",
+        words: "math tex latex formula",
+        icon: &icons::SIGMA,
+    },
+    SlashItem {
+        kind: "mermaid",
+        label: "Mermaid diagram",
+        words: "chart flowchart sequence graph",
+        icon: &icons::FLOWCHART,
     },
     SlashItem {
         kind: "divider",
@@ -438,6 +456,27 @@ impl App {
                 if let Some(line) = line {
                     self.open_editor(&line, Caret::Start);
                 }
+            }
+            "code" | "equation" | "mermaid" => {
+                self.commit_edit();
+                let new = match kind {
+                    "mermaid" => NewBlock {
+                        language: Some("mermaid".into()),
+                        ..NewBlock::of_kind("code", Text::default())
+                    },
+                    "code" => NewBlock {
+                        language: Some("plain text".into()),
+                        ..NewBlock::of_kind("code", Text::default())
+                    },
+                    _ => NewBlock::of_kind("equation", Text::default()),
+                };
+                let Some(made) = self.insert_after(&id, new) else {
+                    return;
+                };
+                if empty {
+                    self.delete_block(&id);
+                }
+                self.open_code(&made, tx);
             }
             _ if empty => {
                 if current != Some(kind) {

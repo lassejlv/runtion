@@ -4,7 +4,7 @@ use rune::text::{Link, Span};
 use rune::tok::TextStyle;
 use rune::{
     Align, Color, Cursor, El, KeyEvent, Mark, PillStyle, RichStyle, Side, SurfaceFit, Tx, col, el,
-    icon, rich, row, spacer, text, text_input,
+    icon, rich, row, text, text_input,
 };
 use rune_kit::{
     Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem, Placement, Popover,
@@ -1358,50 +1358,7 @@ fn render_block(
                 .child(content)
         }
         BlockKind::Code { code, language } => {
-            let copied = s.copied.as_deref() == Some(b.id.as_str());
-            let id = b.id.clone();
-            let code_text = code.clone();
-            let copy = text(if copied { "Copied" } else { "Copy" })
-                .key("copy")
-                .font(k.ty.small)
-                .color(if copied { look.text() } else { look.muted() })
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label("Copy code")
-                .on_press(move |s: &mut App, tx: &mut Tx| {
-                    tx.copy(&code_text);
-                    s.copied = Some(id.clone());
-                    s.copied_until = tx.clock() + 1.5;
-                    tx.wake_after(std::time::Duration::from_millis(1500));
-                });
-            col()
-                .w_full()
-                .my(4.0)
-                .radius(14.0)
-                .continuous_corners()
-                .fill(look.wash())
-                .child(
-                    row()
-                        .key("code-bar")
-                        .w_full()
-                        .px(16.0)
-                        .pt(10.0)
-                        .center_y()
-                        .child(text(language.clone()).font(k.ty.small).color(look.faint()))
-                        .child(spacer())
-                        .child(copy),
-                )
-                .child(
-                    text(code.clone())
-                        .key("code")
-                        .font(look.mono())
-                        .color(look.text())
-                        .wrap()
-                        .selectable(true)
-                        .px(16.0)
-                        .pt(6.0)
-                        .pb(14.0),
-                )
+            crate::code::code_block(s, b, code, language, look, layer)
         }
         BlockKind::Divider => col()
             .w_full()
@@ -1612,11 +1569,7 @@ fn render_block(
                 .py(3.0)
         }
         BlockKind::Link { label, url } => link_row(label, url, &icons::LINK, look),
-        BlockKind::Equation(expr) => text(expr.clone())
-            .font(look.mono())
-            .color(look.text())
-            .selectable(true)
-            .py(6.0),
+        BlockKind::Equation(expr) => crate::code::equation_block(s, b, expr, look),
         BlockKind::Unsupported(name) => text(format!("{} isn't shown here yet", capitalise(name)))
             .font(look.style(14.0, 22.0, 400.0))
             .color(look.faint())

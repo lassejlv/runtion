@@ -644,3 +644,16 @@ fn undo_brings_a_trashed_page_back() {
     );
     assert_eq!(rt.state.current.as_deref(), Some("trip"));
 }
+
+#[test]
+fn links_to_pages_and_the_table_of_contents_work() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-reading");
+    assert!(
+        rt.find("toc-rl-h").is_some(),
+        "the table of contents lists the heading"
+    );
+    tap(&mut rt, "nav-trip");
+    tap(&mut rt, "b-tr-link");
+    assert_eq!(rt.state.current.as_deref(), Some("trip-packing"));
+}

@@ -988,6 +988,98 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
             .w_full()
             .children(render_blocks(s, &b.children, depth, look)),
         BlockKind::Image { url, caption } => image(s, url, caption, look),
+        BlockKind::Synced => {
+            col()
+                .w_full()
+                .gap(2.0)
+                .children(render_blocks(s, &b.children, depth, look))
+        }
+        BlockKind::LinkToPage { id, kind } => {
+            let item = s.item(id);
+            let title = item
+                .map_or("Untitled", |i| i.title_or_untitled())
+                .to_owned();
+            let ic = item.map_or(PageIcon::None, |i| i.icon.clone());
+            let (id, kind) = (id.clone(), *kind);
+            row()
+                .w_full()
+                .h(32.0)
+                .px(2.0)
+                .gap(8.0)
+                .center_y()
+                .radius(8.0)
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("link")
+                .label(title.clone())
+                .child(
+                    row()
+                        .key("lead")
+                        .w(20.0)
+                        .center()
+                        .child(page_icon(&ic, kind, 18.0, look)),
+                )
+                .child(
+                    rich(
+                        title.clone(),
+                        vec![Span::new(0, title.len()).underline(look.fg(0.24))],
+                    )
+                    .font(look.style(15.0, 24.0, 500.0))
+                    .color(look.text())
+                    .truncate(),
+                )
+                .on_press(move |s: &mut App| s.open_child_block(&title, &id, kind))
+        }
+        BlockKind::TableOfContents => {
+            let mut list = col().w_full().py(4.0).gap(2.0);
+            let headings = s
+                .current_doc()
+                .map(|d| match &d.body {
+                    Body::Page { blocks, .. } => blocks
+                        .iter()
+                        .filter_map(|h| match &h.kind {
+                            BlockKind::Heading { level, text: t, .. } => {
+                                Some((h.id.clone(), *level, t.to_plain()))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    Body::Database { .. } => Vec::new(),
+                })
+                .unwrap_or_default();
+            let top = headings.iter().map(|h| h.1).min().unwrap_or(1);
+            for (hid, level, title) in headings {
+                let target = format!("b-{hid}");
+                list = list.child(
+                    text(title)
+                        .key(format!("toc-{hid}"))
+                        .font(look.style(14.0, 24.0, 400.0))
+                        .color(look.muted())
+                        .pl(f32::from(level - top) * 16.0)
+                        .cursor(Cursor::Pointer)
+                        .role("link")
+                        .on_press(move |_: &mut App, tx: &mut Tx| {
+                            tx.scroll_into_view(target.clone())
+                        }),
+                );
+            }
+            list
+        }
+        BlockKind::Breadcrumb => {
+            let trail = s.current.as_deref().map(|c| {
+                let mut names: Vec<String> = s
+                    .ancestors(c)
+                    .iter()
+                    .map(|a| a.title_or_untitled().to_owned())
+                    .collect();
+                names.push(s.current_doc().map(|d| d.title.clone()).unwrap_or_default());
+                names.join(" / ")
+            });
+            text(trail.unwrap_or_default())
+                .font(look.style(14.0, 22.0, 400.0))
+                .color(look.muted())
+                .py(3.0)
+        }
         BlockKind::Link { label, url } => link_row(label, url, &icons::LINK, look),
         BlockKind::Equation(expr) => text(expr.clone())
             .font(look.mono())

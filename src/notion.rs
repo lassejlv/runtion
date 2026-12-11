@@ -235,6 +235,17 @@ pub enum BlockKind {
         caption: String,
     },
     Equation(String),
+    /// A synced block: its children are the synced content, wherever the original lives.
+    Synced,
+    /// A link to another page or database, which opens it here.
+    LinkToPage {
+        id: String,
+        kind: Kind,
+    },
+    /// The page's headings, as a list that scrolls to each.
+    TableOfContents,
+    /// The trail of pages above this one.
+    Breadcrumb,
     Unsupported(String),
 }
 
@@ -359,6 +370,19 @@ impl Block {
             ),
             "column_list" => BlockKind::Columns,
             "column" => BlockKind::Column,
+            "synced_block" => BlockKind::Synced,
+            "link_to_page" => match body["type"].as_str() {
+                Some("database_id") => BlockKind::LinkToPage {
+                    id: body["database_id"].as_str().unwrap_or_default().to_owned(),
+                    kind: Kind::Database,
+                },
+                _ => BlockKind::LinkToPage {
+                    id: body["page_id"].as_str().unwrap_or_default().to_owned(),
+                    kind: Kind::Page,
+                },
+            },
+            "table_of_contents" => BlockKind::TableOfContents,
+            "breadcrumb" => BlockKind::Breadcrumb,
             "equation" => {
                 BlockKind::Equation(body["expression"].as_str().unwrap_or_default().to_owned())
             }
@@ -1454,8 +1478,18 @@ mod tests {
                 ..
             }
         ));
-        let odd = Block::parse(&json!({ "id": "b3", "type": "breadcrumb", "breadcrumb": {} }));
-        assert_eq!(odd.kind, BlockKind::Unsupported("breadcrumb".into()));
+        let odd = Block::parse(&json!({ "id": "b3", "type": "template", "template": {} }));
+        assert_eq!(odd.kind, BlockKind::Unsupported("template".into()));
+        let link = Block::parse(
+            &json!({ "id": "b4", "type": "link_to_page", "link_to_page": { "type": "page_id", "page_id": "p1" } }),
+        );
+        assert_eq!(
+            link.kind,
+            BlockKind::LinkToPage {
+                id: "p1".into(),
+                kind: Kind::Page
+            }
+        );
     }
 
     #[test]

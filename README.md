@@ -18,7 +18,7 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 ## What it does
 
 - **Your workspace in a sidebar.** Every page and database the integration can see, nested as in Notion, with the page you're on opened down to.
-- **Pages as Notion draws them.** Headings, paragraphs with bold, italic, code, colours and links, bulleted, numbered and to-do lists, toggles and toggle headings, quotes, callouts, code blocks with Copy, tables, columns, dividers, images and covers, links to sub-pages and databases, and bookmarks, files and embeds as links.
+- **Pages as Notion draws them.** Headings, paragraphs with bold, italic, code, colours and links, bulleted, numbered and to-do lists, toggles and toggle headings, quotes, callouts, code blocks with Copy, tables, columns, dividers, images and covers, synced blocks, tables of contents, breadcrumbs, links to sub-pages, databases and other pages, and bookmarks, files and embeds as links.
 - **Write in place.** Click plain text to edit it, Return saves and opens a line below. New lines take Notion's Markdown shortcuts: `# `, `## `, `### `, `- `, `1. `, `[] `, `> `, `---`.
 - **Block menu.** Hover a block for its handle, or right-click it: turn it into another type, or delete it.
 - **Pages.** New page or database row (Ctrl/⌘ N), rename by clicking the title, pick an emoji icon, remove a cover, move to Notion's trash (with a confirm and Undo), copy link, open in Notion.

@@ -132,12 +132,14 @@ pub fn doc(id: &str) -> Option<Doc> {
             Some("📚"),
             vec![
                 b("rl-p", K::Paragraph(t("Books and long reads for the winter."))),
+                b("rl-toc", K::TableOfContents),
                 b("rl-table", K::Table { header_row: true }).with(vec![
                     b("rl-r0", K::TableRow(vec![t("Title"), t("Author"), t("Status")])),
                     b("rl-r1", K::TableRow(vec![t("The Design of Everyday Things"), t("Don Norman"), t("Reading")])),
                     b("rl-r2", K::TableRow(vec![t("A Philosophy of Software Design"), t("John Ousterhout"), t("Done")])),
                     b("rl-r3", K::TableRow(vec![t("Kristin Lavransdatter"), t("Sigrid Undset"), t("Next")])),
                 ]),
+                b("rl-h", K::Heading { level: 2, text: t("This month"), toggle: false }),
                 b("rl-n1", K::Numbered(t("Finish the chapter on affordances"))),
                 b("rl-n2", K::Numbered(t("Write down three ideas worth stealing"))),
                 b("rl-n3", K::Numbered(t("Lend it to someone"))),
@@ -151,6 +153,7 @@ pub fn doc(id: &str) -> Option<Doc> {
             b("tr-1", K::Bulleted(t("Fly out Friday morning"))),
             b("tr-2", K::Bulleted(t("Pastéis de nata in Belém, then the tram up to Alfama"))),
             b("tr-3", K::Bulleted(t("Æblekage for the hosts — bring it from home"))),
+            b("tr-link", K::LinkToPage { id: "trip-packing".into(), kind: Kind::Page }),
         ]),
         "trip-packing" => page("trip-packing", "Packing", Some("🎒"), vec![
             b("pk-1", K::Todo { text: t("Passport"), checked: true }),

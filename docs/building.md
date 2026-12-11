@@ -48,7 +48,9 @@ cargo test
 NOTION_TOKEN=… cargo test live_writes -- --ignored --nocapture
 ```
 
-The last one makes a test page in your workspace, writes to it in every way the app does, checks what Notion saved, and moves it to the trash.
+To type-check the other platforms from Linux: `cargo xwin clippy --target x86_64-pc-windows-msvc` ([cargo-xwin](https://github.com/rust-cross/cargo-xwin) fetches the Windows SDK), and for macOS `rustup target add aarch64-apple-darwin`, then `cargo clippy --target aarch64-apple-darwin` with `CC_aarch64_apple_darwin=clang` and `CFLAGS_aarch64_apple_darwin="--target=arm64-apple-macos11 -isysroot <MacOSX.sdk>"`.
+
+The last test makes a test page in your workspace, writes to it in every way the app does, checks what Notion saved, and moves it to the trash.
 
 ## Screenshots without a window
 

@@ -1480,6 +1480,81 @@ fn files_become_the_block_notion_would_make() {
     );
 }
 
+fn reading_table(rt: &Runtime<App>) -> notion::Block {
+    match rt.state.docs.get("reading").map(|d| &d.body) {
+        Some(notion::Body::Page { blocks, .. }) => notion::find_block(blocks, "rl-table")
+            .cloned()
+            .expect("the table"),
+        _ => panic!("the reading list is open"),
+    }
+}
+
+fn cell_of(rt: &Runtime<App>, row: usize, col: usize) -> String {
+    match &reading_table(rt).children[row].kind {
+        BlockKind::TableRow(cells) => cells[col].to_plain(),
+        k => panic!("{k:?}"),
+    }
+}
+
+#[test]
+fn table_cells_take_typing_and_tab_between() {
+    let mut rt = app(AppSpec {
+        init: App::demo,
+        setup: None,
+        ..spec()
+    })
+    .headless_runtime((1180.0, 1400.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    settle(&mut rt);
+    tap(&mut rt, "nav-reading");
+    tap(&mut rt, "cell-rl-r1-1");
+    let at = |rt: &Runtime<App>| rt.state.cell_edit.as_ref().map(|c| (c.row.clone(), c.col));
+    assert_eq!(at(&rt), Some(("rl-r1".into(), 1)));
+    press(&mut rt, Key::End, false);
+    type_text(&mut rt, " et al.");
+    press(&mut rt, Key::Tab, false);
+    assert_eq!(
+        cell_of(&rt, 1, 1),
+        "Moseley and Marks et al.",
+        "Tab keeps the cell"
+    );
+    assert_eq!(at(&rt), Some(("rl-r1".into(), 2)));
+    press(&mut rt, Key::Tab, false);
+    assert_eq!(
+        at(&rt),
+        Some(("rl-r2".into(), 0)),
+        "past the last column, the next row"
+    );
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    });
+    settle(&mut rt);
+    assert_eq!(at(&rt), Some(("rl-r1".into(), 2)), "Shift+Tab goes back");
+
+    let rows = reading_table(&rt).children.len();
+    tap(&mut rt, "cell-rl-r3-0");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(
+        reading_table(&rt).children.len(),
+        rows + 1,
+        "Return under the last row adds one"
+    );
+    let made = reading_table(&rt).children[rows].id.clone();
+    assert_eq!(at(&rt), Some((made, 0)));
+    type_text(&mut rt, "Worse Is Better, again");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.cell_edit.is_none());
+    assert_eq!(cell_of(&rt, rows, 0), "Worse Is Better, again");
+    assert!(matches!(
+        &reading_table(&rt).children[rows].kind,
+        BlockKind::TableRow(cells) if cells.len() == 3
+    ));
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
@@ -1867,6 +1942,72 @@ fn comments_show_and_a_new_one_is_added() {
 }
 
 /// Every write against the real API, on a page made for the test and moved to the trash after.
+/// Simple tables against Notion: `cargo test live_writes -- --ignored`.
+#[test]
+#[ignore = "talks to Notion"]
+fn live_writes_table() {
+    use notion::{Client, NewBlock, Place, Text};
+    let c = Client::new(App::token().expect("NOTION_TOKEN"));
+    let host = c
+        .workspace()
+        .expect("the workspace loads")
+        .into_iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(
+            &Parent::Page(host.id.clone()),
+            "title",
+            "Runtion table test",
+        )
+        .expect("a page is made");
+    let result = (|| -> Result<(), String> {
+        let cell = |t: &str| Text::plain(t).to_api();
+        let table = c.append_json(
+            &page.id,
+            serde_json::json!([{ "type": "table", "table": {
+                "table_width": 2,
+                "has_column_header": true,
+                "children": [
+                    { "type": "table_row", "table_row": { "cells": [cell("A"), cell("B")] } },
+                    { "type": "table_row", "table_row": { "cells": [cell("1"), cell("2")] } },
+                ],
+            } }]),
+        )?;
+        let rows = |c: &Client| -> Result<Vec<notion::Block>, String> {
+            let notion::Body::Page { blocks, .. } = c.open(&page.id, Kind::Page)?.body else {
+                return Err("not a page".into());
+            };
+            Ok(blocks[0].children.clone())
+        };
+        let second = rows(&c)?[1].id.clone();
+        c.patch_block(
+            &second,
+            &serde_json::json!({ "table_row": { "cells": [cell("1"), cell("two")] } }),
+        )?;
+        c.append_at(
+            &table,
+            &NewBlock {
+                width: 2,
+                ..NewBlock::of_kind("table_row", Text::default())
+            },
+            &Place::End,
+        )?;
+        let got: Vec<Vec<String>> = rows(&c)?
+            .iter()
+            .map(|r| match &r.kind {
+                BlockKind::TableRow(cells) => cells.iter().map(Text::to_plain).collect(),
+                k => vec![format!("{k:?}")],
+            })
+            .collect();
+        assert_eq!(got, [vec!["A", "B"], vec!["1", "two"], vec!["", ""]]);
+        Ok(())
+    })();
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
+    result.expect("table writes land");
+}
+
 /// Uploads against Notion: `cargo test live_writes -- --ignored`.
 #[test]
 #[ignore = "talks to Notion"]

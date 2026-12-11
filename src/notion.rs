@@ -1573,6 +1573,20 @@ impl Client {
         .map(drop)
     }
 
+    /// Adds raw blocks to `parent` and returns the first one's ID.
+    #[cfg(test)]
+    pub fn append_json(&self, parent: &str, children: Value) -> Result<String, String> {
+        let v = self.send(
+            "PATCH",
+            &format!("blocks/{parent}/children"),
+            Some(json!({ "children": children })),
+        )?;
+        v["results"][0]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Notion added nothing".to_owned())
+    }
+
     /// Makes an inline database in page `page` with `props` as its properties, and returns its ID.
     #[cfg(test)]
     pub fn create_database(&self, page: &str, title: &str, props: Value) -> Result<String, String> {
@@ -1968,6 +1982,8 @@ pub struct NewBlock {
     /// file's name.
     pub upload: Option<String>,
     pub name: Option<String>,
+    /// A table row's number of cells.
+    pub width: usize,
 }
 
 impl NewBlock {
@@ -1984,6 +2000,7 @@ impl NewBlock {
             language: None,
             upload: None,
             name: None,
+            width: 0,
         }
     }
 
@@ -2082,6 +2099,7 @@ impl NewBlock {
             "divider" => BlockKind::Divider,
             "table_of_contents" => BlockKind::TableOfContents,
             "equation" => BlockKind::Equation(self.text.to_plain()),
+            "table_row" => BlockKind::TableRow(vec![Text::default(); self.width]),
             "file" | "pdf" | "video" | "audio" => BlockKind::Link {
                 label: self.name.clone().unwrap_or_default(),
                 url: String::new(),
@@ -2113,6 +2131,7 @@ impl NewBlock {
                 "language": self.language.as_deref().unwrap_or("plain text"),
             }),
             "equation" => json!({ "expression": self.text.to_plain() }),
+            "table_row" => json!({ "cells": vec![Value::Array(Vec::new()); self.width] }),
             _ => json!({ "rich_text": self.text.to_api() }),
         };
         if self.kind == "to_do" {

@@ -44,6 +44,10 @@ Paste one line and it goes in at the caret, keeping the formatting it was copied
 
 Paste an image and it's uploaded to Notion into an image block below, showing straight away.
 
+## Tables
+
+Simple tables are written in place: click a cell and type, with formatting kept as in any line. **Tab** and **Shift+Tab** step through the cells, **Return** goes to the cell below (under the last row it adds a row), and **Escape** leaves. Hover a table for the **+** under it to add a row. Notion's API fixes a table's columns when it's made, so add columns in Notion.
+
 ## Files
 
 Drop files from your desktop onto a page, or type `/image` or `/file` to pick them. Each goes up to Notion as the block Notion would make for it: images show straight away, PDFs, videos, audio and other files show as a card with their name, which opens the file. Notion takes up to 20 MB in one upload from here. A file that doesn't make it is taken off the page with a note saying why.

@@ -1074,6 +1074,48 @@ pub fn rich_text(t: &Text, style: TextStyle, color: Color, look: &Look) -> El {
     e
 }
 
+/// A simple table's cell: a field like a block's text, read-only where the editor would lose
+/// something or the page is locked.
+fn table_cell(s: &App, row: &str, col: usize, t: &Text, style: TextStyle, look: &Look) -> El {
+    let editing = s
+        .cell_edit
+        .as_ref()
+        .filter(|c| c.row == row && c.col == col);
+    if editing.is_none() && (!t.is_editable() || s.locked()) {
+        return rich_text(t, style, look.text(), look).selectable(true);
+    }
+    let fresh;
+    let edit = match editing {
+        Some(c) => &c.edit,
+        None => {
+            fresh = editor::to_edit(t, look.dark);
+            &fresh
+        }
+    };
+    let (r1, r2) = (row.to_owned(), row.to_owned());
+    text_input(edit, style)
+        .key(crate::tables::cell_key(row, col))
+        .w_full()
+        .min_w(0.0)
+        .color(look.text())
+        .caret(look.fg(1.0), look.fg(0.18))
+        .rich_style(RichStyle {
+            code_fg: None,
+            code_bg: look.fg(if look.dark { 0.09 } else { 0.06 }),
+            code_block_bg: look.wash(),
+            link: look.text(),
+            quote_bar: look.fg(0.3),
+            marker: None,
+        })
+        .label("Table cell")
+        .on_edit_opt(move |s: &mut App| s.cell_field(&r1, col))
+        .on_focus_change(move |s: &mut App, focused: bool, _: &mut Tx| {
+            s.cell_focus(&r2, col, focused)
+        })
+        .on_input_key(|s: &mut App, ev: &KeyEvent, tx: &mut Tx| s.cell_key(ev, tx))
+        .on_link(|s: &mut App, url: &str, tx: &mut Tx| s.follow_link(url, tx))
+}
+
 /// A block's text: a field that takes the caret where it's clicked, with its styles and
 /// mentions, or read-only where the editor would lose something (highlights, mentions the API
 /// can't write back).
@@ -1452,12 +1494,37 @@ fn render_block(
                         cell = cell.border_sides([0.0, 0.0, 0.0, 1.0], look.line());
                     }
                     let style = look.style(14.0, 21.0, if head { 500.0 } else { 400.0 });
-                    line = line
-                        .child(cell.child(rich_text(c, style, look.text(), look).selectable(true)));
+                    line = line.child(cell.child(table_cell(s, &r.id, ci, c, style, look)));
                 }
                 grid = grid.child(line);
             }
-            grid
+            let table = b.id.clone();
+            col()
+                .w_full()
+                .hover_group()
+                .child(grid)
+                .children((!s.locked()).then(|| {
+                    row()
+                        .key("add-row")
+                        .w_full()
+                        .h(24.0)
+                        .mt(-4.0)
+                        .center()
+                        .radius(6.0)
+                        .group_opacity(0.0, 1.0)
+                        .hover_fill(look.wash())
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Add a row")
+                        .child(icon(&icons::PLUS, 14.0).color(look.muted()))
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            s.commit_cell();
+                            if let Some(made) = s.add_table_row(&table) {
+                                s.cell_focus(&made, 0, true);
+                                tx.focus(crate::tables::cell_key(&made, 0), false);
+                            }
+                        })
+                }))
         }
         BlockKind::TableRow(_) => el(),
         BlockKind::Columns => row()

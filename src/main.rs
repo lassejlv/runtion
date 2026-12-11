@@ -24,6 +24,7 @@ mod paste;
 mod schema;
 mod secret;
 mod style;
+mod tables;
 mod tabs;
 mod undo;
 mod updater;
@@ -380,6 +381,9 @@ pub struct App {
     /// first press with.
     pub code_edit: Option<code::CodeEdit>,
     pub code_standin: Option<(String, TextEdit)>,
+    /// The table cell being written in, and the stand-in a cell takes its first press with.
+    pub cell_edit: Option<tables::CellEdit>,
+    pub cell_standin: Option<((String, usize), TextEdit)>,
     /// Display math, drawn off the UI thread; it wakes the window when a render finishes.
     pub math: rune_kit::math::Client,
     pub notice: Option<(String, f64)>,
@@ -474,6 +478,8 @@ impl App {
             asked_inline: HashSet::new(),
             code_edit: None,
             code_standin: None,
+            cell_edit: None,
+            cell_standin: None,
             math: rune_kit::math::Client::default(),
             notice: None,
             copied: None,
@@ -634,6 +640,7 @@ impl App {
         }
         self.commit_edit();
         self.commit_code();
+        self.commit_cell();
         self.commit_title();
         self.prop_edit = None;
         self.peek = None;

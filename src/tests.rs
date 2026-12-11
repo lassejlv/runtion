@@ -730,6 +730,38 @@ fn pasting_lines_on_the_new_line_adds_each() {
 }
 
 #[test]
+fn tabs_keep_their_own_page_and_history() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-recipes");
+    rt.update(|s, _| s.open_in_new_tab("reading"));
+    settle(&mut rt);
+    assert_eq!(rt.state.tabs.list.len(), 2);
+    assert_eq!(rt.state.current.as_deref(), Some("reading"));
+    assert!(rt.state.back.is_empty(), "a new tab starts its own history");
+    let first = rt.state.tabs.list[0].id.clone();
+    tap(&mut rt, &format!("tab-{first}"));
+    assert_eq!(rt.state.current.as_deref(), Some("recipes"));
+    assert_eq!(rt.state.back, ["home"], "the first tab kept its history");
+    press(&mut rt, Key::Command('w'), true);
+    assert_eq!(rt.state.tabs.list.len(), 1);
+    assert_eq!(rt.state.current.as_deref(), Some("reading"));
+}
+
+#[test]
+fn the_tab_bar_plus_starts_a_new_page_in_a_new_tab() {
+    let mut rt = runtime();
+    tap(&mut rt, "new-tab");
+    assert_eq!(rt.state.tabs.list.len(), 2);
+    let made = rt.state.current.clone().expect("a page is open");
+    assert_ne!(made, "home");
+    assert_eq!(
+        rt.state.item(&made).map(|i| i.parent.clone()),
+        Some(notion::Parent::Page("home".into())),
+        "the new page sits in the page that was open"
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");

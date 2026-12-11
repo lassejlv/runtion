@@ -7,6 +7,10 @@ On macOS use ⌘ where this says Ctrl.
 | Ctrl K | Search pages and databases |
 | ↑ ↓, Return | Move through search results, open one |
 | Ctrl N | New page inside this one, or a new row in a database |
+| Ctrl T | New page in a new tab |
+| Ctrl W | Close the tab |
+| Ctrl Tab, Ctrl Shift Tab | Next or previous tab |
+| Ctrl-click a page | Open it in a new tab |
 | Ctrl [ | Back |
 | Ctrl ] | Forward |
 | Ctrl R | Reload the workspace and this page |

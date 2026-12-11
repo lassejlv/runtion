@@ -210,7 +210,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Vec::new();
     let side = sidebar(s, &look, &mut layer);
     let main = main_panel(s, &look, &mut layer);
-    let toolbar = toolbar(s, &look, &mut layer);
+    let tabs_width = cx.layout_size("panel").map(|z| (z[0] - 200.0).max(120.0));
+    let toolbar = toolbar(s, &look, &mut layer, tabs_width);
     let mut split = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, side)
         .toolbar(toolbar)
@@ -562,7 +563,7 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
             .selected(s.current.as_deref() == Some(id.as_str()))
             .on_select({
                 let id = id.clone();
-                move |s: &mut App, _: &mut Tx| s.navigate(&id, true)
+                move |s: &mut App, tx: &mut Tx| s.go(&id, tx.mods().cmd)
             });
         if kids {
             let id = id.clone();
@@ -594,7 +595,7 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
     }
 }
 
-fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
+fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -> Toolbar {
     let k = &look.k;
     let nav = row()
         .key("history")
@@ -619,43 +620,7 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
                 .build(k)
                 .key("forward"),
         );
-    let mut crumbs = row().key("crumbs").gap(6.0).center_y().min_w(0.0);
-    if let Some(cur) = s.current.as_deref() {
-        for a in s.ancestors(cur) {
-            let id = a.id.clone();
-            crumbs = crumbs
-                .child(
-                    text(a.title_or_untitled().to_owned())
-                        .key(format!("crumb-{}", a.id))
-                        .font(k.ty.ui)
-                        .color(look.muted())
-                        .truncate()
-                        .max_w(180.0)
-                        .cursor(Cursor::Pointer)
-                        .role("link")
-                        .on_press(move |s: &mut App| s.navigate(&id, true)),
-                )
-                .child(text("/").font(k.ty.ui).color(look.faint()));
-        }
-        let title = s
-            .docs
-            .get(cur)
-            .map(|d| d.title.clone())
-            .or_else(|| s.item(cur).map(|i| i.title.clone()))
-            .unwrap_or_default();
-        let title = if title.trim().is_empty() {
-            "Untitled".to_owned()
-        } else {
-            title
-        };
-        crumbs = crumbs.child(
-            text(title)
-                .key("crumb-current")
-                .font(k.ty.ui_medium)
-                .color(look.text())
-                .truncate(),
-        );
-    }
+    let tabs = tab_strip(s, look, tabs_width);
     let mut trailing = row().key("toolbar-actions").gap(4.0).center_y();
     if s.load == Load::Loading || (s.sync == Sync::Loading && !s.items.is_empty()) {
         trailing = trailing.child(
@@ -667,14 +632,7 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
     }
     let Some(cur) = s.current.clone() else {
         return Toolbar::new()
-            .leading(
-                row()
-                    .gap(8.0)
-                    .center_y()
-                    .min_w(0.0)
-                    .child(nav)
-                    .child(crumbs),
-            )
+            .leading(row().gap(8.0).center_y().min_w(0.0).child(nav).child(tabs))
             .trailing(trailing);
     };
     let kind = s.kind_of(&cur);
@@ -789,15 +747,136 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>) -> Toolbar {
         .build(k, layer);
     trailing = trailing.child(menu);
     Toolbar::new()
-        .leading(
-            row()
-                .gap(8.0)
-                .center_y()
-                .min_w(0.0)
-                .child(nav)
-                .child(crumbs),
-        )
+        .leading(row().gap(8.0).center_y().min_w(0.0).child(nav).child(tabs))
         .trailing(trailing)
+}
+
+/// Where the open page sits: its parents, each a link, then its own title.
+fn crumbs(s: &App, look: &Look) -> El {
+    let k = &look.k;
+    let mut crumbs = row().key("crumbs").gap(6.0).center_y().min_w(0.0);
+    if let Some(cur) = s.current.as_deref() {
+        for a in s.ancestors(cur) {
+            let id = a.id.clone();
+            crumbs = crumbs
+                .child(
+                    text(a.title_or_untitled().to_owned())
+                        .key(format!("crumb-{}", a.id))
+                        .font(k.ty.ui)
+                        .color(look.muted())
+                        .truncate()
+                        .max_w(180.0)
+                        .cursor(Cursor::Pointer)
+                        .role("link")
+                        .on_press(move |s: &mut App| s.navigate(&id, true)),
+                )
+                .child(text("/").font(k.ty.ui).color(look.faint()));
+        }
+        let title = s
+            .docs
+            .get(cur)
+            .map(|d| d.title.clone())
+            .or_else(|| s.item(cur).map(|i| i.title.clone()))
+            .unwrap_or_default();
+        let title = if title.trim().is_empty() {
+            "Untitled".to_owned()
+        } else {
+            title
+        };
+        crumbs = crumbs.child(
+            text(title)
+                .key("crumb-current")
+                .font(k.ty.ui_medium)
+                .color(look.text())
+                .truncate(),
+        );
+    }
+    crumbs
+}
+
+/// The tab bar: a tab per open page, the open one filled, each closing from its × under the
+/// pointer (while there's more than one), and + to start a new page in a new tab.
+fn tab_strip(s: &App, look: &Look, width: Option<f32>) -> El {
+    let k = &look.k;
+    let n = s.tabs.list.len();
+    let room = width.unwrap_or(600.0) - 40.0;
+    let tab_w = (room / n as f32 - 2.0).clamp(72.0, 200.0);
+    let mut strip = row().key("tabs").gap(2.0).center_y().min_w(0.0).shrink();
+    for (i, t) in s.tabs.list.iter().enumerate() {
+        let active = i == s.tabs.active;
+        let hovered = s.hover_tab.as_deref() == Some(t.id.as_str());
+        let page = s.tab_page(i);
+        let glyph = page.map_or(PageIcon::None, |p| {
+            s.docs
+                .get(p)
+                .map(|d| d.icon.clone())
+                .or_else(|| s.item(p).map(|it| it.icon.clone()))
+                .unwrap_or(PageIcon::None)
+        });
+        let kind = page.map_or(Kind::Page, |p| s.kind_of(p));
+        let (sid, cid, hid) = (t.id.clone(), t.id.clone(), t.id.clone());
+        let mut tab = row()
+            .key(format!("tab-{}", t.id))
+            .w(tab_w)
+            .h(30.0)
+            .pl(8.0)
+            .pr(4.0)
+            .gap(6.0)
+            .center_y()
+            .radius(7.0)
+            .fill(if active {
+                look.selected()
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(if active { look.selected() } else { look.wash() })
+            .role("tab")
+            .label(s.tab_title(i))
+            .focus_selected(active)
+            .child(page_icon(&glyph, kind, 16.0, look))
+            .child(
+                text(s.tab_title(i))
+                    .font(k.ty.ui)
+                    .color(if active { look.text() } else { look.muted() })
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .on_press(move |s: &mut App| s.select_tab(&sid))
+            .on_hover_change(move |s: &mut App, over: bool, tx: &mut Tx| {
+                if over {
+                    s.hover_tab = Some(hid.clone());
+                } else if s.hover_tab.as_deref() == Some(hid.as_str()) {
+                    s.hover_tab = None;
+                } else {
+                    tx.live_only();
+                }
+            });
+        if n > 1 && (hovered || active) {
+            tab = tab.child(
+                row()
+                    .key("close")
+                    .size(20.0, 20.0)
+                    .center()
+                    .radius(5.0)
+                    .hover(look.line())
+                    .role("button")
+                    .label("Close tab")
+                    .child(icon(&icons::X, 12.0).color(look.muted()))
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.close_tab(&cid, tx.clock())),
+            );
+        }
+        strip = strip.child(tab);
+    }
+    strip.child(
+        IconButton::new(&icons::PLUS)
+            .variant(IconButtonVariant::GhostMuted)
+            .label("New page in a new tab")
+            .help(format!("New tab  {}", shortcut("T")))
+            .on_press(|s: &mut App, tx: &mut Tx| s.new_tab_page(tx))
+            .build(k)
+            .key("new-tab"),
+    )
 }
 
 fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
@@ -819,7 +898,24 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                 .child(Skeleton::new().lines(7).build(k)),
         ),
     };
-    let mut panel = col().key("panel").w_full().h_full().min_h(0.0).child(body);
+    let nested = s
+        .current
+        .as_deref()
+        .is_some_and(|c| !s.ancestors(c).is_empty());
+    let mut panel = col().key("panel").w_full().h_full().min_h(0.0);
+    if nested {
+        panel = panel.child(
+            row()
+                .key("page-bar")
+                .w_full()
+                .h(34.0)
+                .px(16.0)
+                .center_y()
+                .shrink_by(0.0)
+                .child(crumbs(s, look)),
+        );
+    }
+    let mut panel = panel.child(col().w_full().grow(1.0).min_h(0.0).child(body));
     if let Some(t) = &s.trashed {
         panel = panel.child(
             row()

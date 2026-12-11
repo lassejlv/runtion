@@ -1241,7 +1241,9 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                     .color(look.text())
                     .truncate(),
                 )
-                .on_press(move |s: &mut App| s.open_child_block(&t, &id, kind))
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.open_child_block(&t, &id, kind, tx.mods().cmd)
+                })
         }
         BlockKind::Table { header_row } => {
             let mut grid = col()
@@ -1338,7 +1340,9 @@ fn render_block(s: &App, b: &Block, depth: u8, number: usize, first: bool, look:
                     .color(look.text())
                     .truncate(),
                 )
-                .on_press(move |s: &mut App| s.open_child_block(&title, &id, kind))
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.open_child_block(&title, &id, kind, tx.mods().cmd)
+                })
         }
         BlockKind::TableOfContents => {
             let mut list = col().w_full().py(4.0).gap(2.0);

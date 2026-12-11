@@ -20,6 +20,7 @@ mod icons;
 mod notion;
 mod paste;
 mod secret;
+mod tabs;
 mod undo;
 mod updater;
 mod view;
@@ -45,6 +46,10 @@ static BACK: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+[").expect("ch
 static FORWARD: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+]").expect("chord"));
 static RELOAD: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+r").expect("chord"));
 static COMMENTS: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+shift+m").expect("chord"));
+static NEW_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+t").expect("chord"));
+static CLOSE_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("mod+w").expect("chord"));
+static NEXT_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("ctrl+tab").expect("chord"));
+static PREV_TAB: LazyLock<Chord> = LazyLock::new(|| Chord::parse("ctrl+shift+tab").expect("chord"));
 
 const PREFS_ID: &str = "dev.runtion";
 const NOTICE_SECS: f64 = 5.0;
@@ -242,6 +247,9 @@ pub struct App {
     pub editing: Option<Editing>,
     /// Whether the window last drew dark, so the editor colours text for the theme on show.
     pub dark: std::cell::Cell<bool>,
+    /// The tabs, each with a page and its own history.
+    pub tabs: tabs::Tabs,
+    pub hover_tab: Option<String>,
     /// Undo and redo across the page's blocks.
     pub history: undo::History,
     /// How many times the view has run: the steps one input records undo together.
@@ -325,6 +333,8 @@ impl App {
             editing: None,
             dark: std::cell::Cell::new(true),
             standin: None,
+            tabs: tabs::Tabs::default(),
+            hover_tab: None,
             history: undo::History::default(),
             view_runs: std::cell::Cell::new(0),
             drag: None,
@@ -519,6 +529,7 @@ impl App {
         if self.comments_pane.is_open() {
             self.load_comments();
         }
+        self.save_tabs();
     }
 
     fn fetch(&mut self, id: &str) {
@@ -557,7 +568,16 @@ impl App {
         }
     }
 
-    pub fn open_child_block(&mut self, title: &str, block_id: &str, kind: Kind) {
+    /// Opens a page here, or in a new tab when `new_tab` (Ctrl/Cmd held on the click).
+    pub fn go(&mut self, id: &str, new_tab: bool) {
+        if new_tab {
+            self.open_in_new_tab(id);
+        } else {
+            self.navigate(id, true);
+        }
+    }
+
+    pub fn open_child_block(&mut self, title: &str, block_id: &str, kind: Kind, new_tab: bool) {
         let id = self.item(block_id).map(|i| i.id.clone()).or_else(|| {
             let cur = self.current.clone()?;
             self.items
@@ -579,7 +599,7 @@ impl App {
                 url: String::new(),
             });
         }
-        self.navigate(&id, true);
+        self.go(&id, new_tab);
     }
 
     pub fn open_row(&mut self, id: &str) {
@@ -1457,7 +1477,7 @@ impl App {
                 .map(|i| i.id.clone())
         });
         match local {
-            Some(id) => self.navigate(&id, true),
+            Some(id) => self.go(&id, tx.mods().cmd),
             None => {
                 let full = if url.starts_with('/') {
                     format!("https://www.notion.so{url}")
@@ -1735,6 +1755,9 @@ impl App {
         if keep {
             return;
         }
+        if self.restore_tabs() {
+            return;
+        }
         let first = self
             .prefs
             .get::<String>("last")
@@ -1910,6 +1933,18 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_comments();
         return true;
     }
+    if NEW_TAB.matches_tx(ev, tx) {
+        s.new_tab_page(tx);
+        return true;
+    }
+    if CLOSE_TAB.matches_tx(ev, tx) {
+        s.close_active_tab(tx.clock());
+        return true;
+    }
+    if NEXT_TAB.matches_tx(ev, tx) || PREV_TAB.matches_tx(ev, tx) {
+        s.cycle_tab(ev.mods.shift);
+        return true;
+    }
     if BACK.matches_tx(ev, tx) {
         s.go_back();
         return true;
@@ -1961,6 +1996,11 @@ fn spec() -> AppSpec<App> {
         scenes: &[
             ("page", |_| {}),
             ("reading", |s| s.navigate("reading", true)),
+            ("tabs", |s| {
+                s.open_in_new_tab("reading");
+                s.open_in_new_tab("roadmap");
+                s.select_tab("t2");
+            }),
             ("trip", |s| s.navigate("trip", true)),
             ("database", |s| s.navigate("roadmap", true)),
             ("database-sorted", |s| {

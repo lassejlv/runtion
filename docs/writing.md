@@ -78,6 +78,10 @@ The block menu has:
 
 Moving works the same way as turning into: the block is written again where you drop it, and the old one is deleted. Blocks with blocks inside them, images, code blocks and links to pages stay where they are, because the API can't write them again whole.
 
+## Tabs
+
+The bar at the top holds a tab per open page. Each keeps its own page and its own back and forward. **+** at the end of the bar (Ctrl/⌘ T) makes a new page inside the one that's open and shows it in a new tab. If you close that tab while the page is still untitled and empty, the page goes to the trash. Ctrl/⌘-click a page in the sidebar or a link to open it in a new tab. Ctrl/⌘ W closes a tab, and Ctrl Tab moves between them. The tabs you had open come back the next time you start Runtion.
+
 ## Pages
 
 - **New page**: Ctrl N (⌘N on macOS) makes an untitled page inside the one you're on, with its title ready to type. On a database it adds a row. You can also right-click a page in the sidebar → **New page inside**.

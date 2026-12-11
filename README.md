@@ -17,6 +17,7 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 
 ## What it does
 
+- **Tabs.** Each tab keeps its own page and back/forward history; the tab bar's + starts a new page in a new tab, Ctrl/⌘-click opens a page in one, and the tabs come back next launch.
 - **Your workspace in a sidebar.** Every page and database the integration can see, nested as in Notion, with the page you're on opened down to.
 - **Pages as Notion draws them.** Headings, paragraphs with bold, italic, code, colours and links, bulleted, numbered and to-do lists, toggles and toggle headings, quotes, callouts, code blocks with Copy, tables, columns, dividers, images and covers, synced blocks, tables of contents, breadcrumbs, links to sub-pages, databases and other pages, and bookmarks, files and embeds as links.
 - **Write in place, as in Notion.** Click anywhere in the text and type, with bold, italic, code, colours, links and mentions kept (Ctrl/⌘ B, I and U format the selection). Return splits a block, Backspace joins it to the one above, the arrows cross between blocks, Tab and Shift+Tab nest and un-nest, Ctrl/⌘ Return ticks a to-do, and `/` opens the block menu. Paste Markdown and it becomes blocks; paste an image and it's uploaded. Ctrl/⌘ Z undoes across blocks. New lines take Notion's Markdown shortcuts: `# `, `## `, `### `, `- `, `1. `, `[] `, `> `, `---`.

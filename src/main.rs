@@ -30,6 +30,7 @@ mod style;
 mod tables;
 mod tabs;
 mod undo;
+mod ui;
 mod updater;
 mod view;
 mod worker;

@@ -1067,8 +1067,8 @@ fn shows(rt: &Runtime<App>, row: &str) -> bool {
 fn filters_narrow_the_rows_and_sit_under_the_bar() {
     let mut rt = runtime();
     tap(&mut rt, "nav-roadmap");
-    tap(&mut rt, "filter-menu-trigger/filter-button");
-    tap(&mut rt, "filter-by-Status");
+    tap(&mut rt, "filter-button");
+    tap(&mut rt, "filter-item-by-Status");
     assert_eq!(
         rt.state.db.rule_open,
         Some(0),
@@ -1084,8 +1084,8 @@ fn filters_narrow_the_rows_and_sit_under_the_bar() {
         "the filter stays after its popover closes"
     );
 
-    tap(&mut rt, "filter-menu-trigger/filter-button");
-    tap(&mut rt, "filter-by-Name");
+    tap(&mut rt, "filter-button");
+    tap(&mut rt, "filter-item-by-Name");
     rt.paste("cache");
     settle(&mut rt);
     assert!(
@@ -1113,16 +1113,16 @@ fn filters_narrow_the_rows_and_sit_under_the_bar() {
 fn sorts_stack_flip_and_come_off() {
     let mut rt = runtime();
     tap(&mut rt, "nav-roadmap");
-    tap(&mut rt, "sort-menu-trigger/sort-button");
-    tap(&mut rt, "sort-by-Due");
+    tap(&mut rt, "sort-button");
+    tap(&mut rt, "sort-item-by-Due");
     assert_eq!(rt.state.db.sorts, [(3, true)]);
     let y = |rt: &Runtime<App>, r: &str| rt.find(&format!("row-{r}")).expect("the row").1;
     assert!(y(&rt, "r1") < y(&rt, "r4"), "Dec 10 before Jan 8");
     tap(&mut rt, "sort-0");
     assert_eq!(rt.state.db.sorts, [(3, false)]);
     assert!(y(&rt, "r4") < y(&rt, "r1"));
-    tap(&mut rt, "sort-menu-trigger/sort-button");
-    tap(&mut rt, "sort-by-Status");
+    tap(&mut rt, "sort-button");
+    tap(&mut rt, "sort-item-by-Status");
     assert_eq!(rt.state.db.sorts, [(3, false), (1, true)]);
     tap(&mut rt, "sort-0/sort-x-0");
     assert_eq!(rt.state.db.sorts, [(1, true)]);
@@ -1267,7 +1267,7 @@ fn properties_change_type_go_and_come() {
     );
 
     tap(&mut rt, "db-col-add");
-    tap(&mut rt, "new-date");
+    tap(&mut rt, "col-add-item-new-date");
     let cols = roadmap_columns(&rt);
     assert_eq!(cols.last(), Some(&("Date".to_owned(), "date".to_owned())));
     assert_eq!(

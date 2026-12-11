@@ -3885,6 +3885,7 @@ dependencies = [
  "keyring",
  "notra-ui-rune",
  "rune",
+ "rune-headless",
  "rune-kit",
  "self-replace",
  "serde",

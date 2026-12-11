@@ -216,6 +216,11 @@ fn notra_theme(dark: bool, k: &Kit) -> notra_ui::Theme {
     c.border = tone(if dark { 0.12 } else { 0.10 });
     c.input = c.border;
     c.ring = tone(0.4);
+    c.panel = c.popover;
+    c.panel_border = c.border;
+    c.shell = tone(if dark { 0.09 } else { 0.06 });
+    c.shell_border = c.border;
+    c.row_border = c.border;
     t
 }
 

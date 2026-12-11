@@ -71,34 +71,23 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         (1, _) => "1 page".to_owned(),
         (n, _) => format!("{n} pages"),
     };
-    let filter = row()
-        .key("db-filter")
-        .w(260.0)
-        .h(32.0)
-        .px(10.0)
-        .gap(8.0)
-        .center_y()
-        .radius(10.0)
-        .continuous_corners()
-        .fill(look.wash())
-        .child(icon(&icons::SEARCH, 14.0).color(look.muted()))
-        .child(
-            text_input(&s.db_filter, look.style(14.0, 20.0, 400.0))
-                .key("db-filter-input")
-                .grow(1.0)
-                .min_w(0.0)
-                .single_line()
-                .color(look.text())
-                .caret(look.fg(1.0), look.fg(0.18))
-                .placeholder("Search", look.faint())
-                .label("Search rows")
-                .on_edit(|s: &mut App| &mut s.db_filter)
-                .on_submit(|s: &mut App, _: &mut Tx| s.db.filter.clone_from(&s.db_filter.text))
-                .on_escape(|s: &mut App, _: &mut Tx| {
-                    s.db_filter.clear();
-                    s.db.filter.clear();
-                }),
-        );
+    let filter = nu::InputGroup::new(&s.db_filter)
+        .width(260.0)
+        .leading_icon(&icons::SEARCH)
+        .placeholder("Search")
+        .label("Search rows")
+        .on_edit(|s: &mut App| &mut s.db_filter)
+        .on_submit(|s: &mut App, _: &mut Tx| s.db.filter.clone_from(&s.db_filter.text))
+        .on_key(|s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+            if ev.key != rune::Key::Escape {
+                return false;
+            }
+            s.db_filter.clear();
+            s.db.filter.clear();
+            true
+        })
+        .build(&look.t)
+        .key("db-filter-input");
     let bar = row()
         .key("db-bar")
         .w_full()
@@ -523,86 +512,99 @@ const ADD_W: f32 = 44.0;
 /// A column header's menu: its name to change, sorting and filtering by it, its type, and
 /// deleting it. The title can't change type or go.
 fn column_menu(s: &App, i: usize, c: &Column, trigger: El, look: &Look, layer: &mut Vec<El>) -> El {
+    let t = &look.t;
     let name = row().w_full().px(4.0).pt(2.0).pb(4.0).child(
-        text_input(&s.col_name, look.style(14.0, 20.0, 400.0))
-            .key("col-name")
-            .w_full()
-            .px(8.0)
-            .py(5.0)
-            .radius(8.0)
-            .fill(look.wash())
-            .single_line()
-            .color(look.text())
-            .caret(look.fg(1.0), look.fg(0.18))
-            .placeholder("Property name", look.faint())
+        nu::Input::new(&s.col_name)
+            .size(nu::InputSize::Sm)
+            .placeholder("Property name")
             .label("Property name")
             .on_edit(|s: &mut App| &mut s.col_name)
             .on_submit(|s: &mut App, _: &mut Tx| s.close_column())
-            .on_escape(|s: &mut App, _: &mut Tx| {
-                s.menu = None;
-                s.db.type_open = false;
-            }),
+            .build(t)
+            .key("col-name"),
     );
-    let mut menu = Menu::new(format!("col-menu-{i}"))
-        .label(c.name.clone())
-        .trigger(trigger)
-        .open(s.menu == Some(MenuAt::Column(i)))
-        .placement(Placement::BottomStart)
-        .min_width(240.0)
-        .on_close(|s: &mut App| s.close_column())
-        .custom(name)
-        .item(
-            MenuItem::new("Sort ascending")
-                .key("col-sort-asc")
-                .icon(&icons::SORT_ASCENDING)
-                .on_select(move |s: &mut App| s.sort_column(i, true)),
+    let mut list = crate::ui::list()
+        .w(240.0)
+        .child(name)
+        .child(
+            crate::ui::item(
+                t,
+                "col-sort-asc",
+                "Sort ascending",
+                Some(crate::ui::glyph(t, &icons::SORT_ASCENDING)),
+                None,
+            )
+            .on_press(move |s: &mut App| s.sort_column(i, true)),
         )
-        .item(
-            MenuItem::new("Sort descending")
-                .key("col-sort-desc")
-                .icon(&icons::SORT_DESCENDING)
-                .on_select(move |s: &mut App| s.sort_column(i, false)),
+        .child(
+            crate::ui::item(
+                t,
+                "col-sort-desc",
+                "Sort descending",
+                Some(crate::ui::glyph(t, &icons::SORT_DESCENDING)),
+                None,
+            )
+            .on_press(move |s: &mut App| s.sort_column(i, false)),
         )
-        .item(
-            MenuItem::new("Filter")
-                .key("col-filter")
-                .icon(&icons::FILTER)
-                .on_select_tx(move |s: &mut App, tx: &mut Tx| {
-                    s.filter_column(i);
-                    tx.focus("rule-value", false);
-                }),
+        .child(
+            crate::ui::item(
+                t,
+                "col-filter",
+                "Filter",
+                Some(crate::ui::glyph(t, &icons::FILTER)),
+                None,
+            )
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                s.filter_column(i);
+                tx.focus("rule-value", false);
+            }),
         );
     if c.kind != "title" {
-        let types = schema::TYPES
-            .iter()
-            .map(|&(kind, label)| {
-                MenuEntry::item(
-                    MenuItem::new(label)
-                        .key(format!("type-{kind}"))
-                        .lead(icon(kind_icon(kind), 16.0).color(look.muted()))
-                        .checked(c.kind == kind)
-                        .on_select(move |s: &mut App| s.retype_column(i, kind)),
-                )
-            })
-            .collect();
-        menu = menu
-            .separator()
-            .item(
-                MenuItem::new(format!("Type: {}", schema::type_name(&c.kind)))
-                    .key("col-type")
-                    .icon(kind_icon(&c.kind))
-                    .submenu(types, s.db.type_open)
-                    .on_submenu(|s: &mut App, open: bool| s.db.type_open = open),
+        list = list.child(crate::ui::separator(t)).child(
+            crate::ui::item(
+                t,
+                "col-type",
+                format!("Type: {}", schema::type_name(&c.kind)),
+                Some(crate::ui::glyph(t, kind_icon(&c.kind))),
+                None,
             )
-            .item(
-                MenuItem::new("Delete property")
-                    .key("col-delete")
-                    .icon(&icons::TRASH)
-                    .danger(true)
-                    .on_select(move |s: &mut App| s.ask_delete_column(i)),
-            );
+            .child(icon(
+                if s.db.type_open {
+                    &icons::CHEVRON_DOWN
+                } else {
+                    &icons::CHEVRON_RIGHT
+                },
+                14.0,
+            ).color(t.c.muted_foreground))
+            .on_press(|s: &mut App| s.db.type_open = !s.db.type_open),
+        );
+        if s.db.type_open {
+            for &(kind, label) in schema::TYPES {
+                list = list.child(
+                    crate::ui::item(
+                        t,
+                        format!("type-{kind}"),
+                        label,
+                        Some(crate::ui::glyph(t, kind_icon(kind))),
+                        Some(c.kind == kind),
+                    )
+                    .pl(26.0)
+                    .on_press(move |s: &mut App| s.retype_column(i, kind)),
+                );
+            }
+        }
+        list = list.child(
+            crate::ui::danger_item(t, "col-delete", "Delete property", &icons::TRASH)
+                .on_press(move |s: &mut App| s.ask_delete_column(i)),
+        );
     }
-    menu.build(&look.k, layer)
+    crate::ui::Pop::new(format!("col-menu-{i}"), s.menu == Some(MenuAt::Column(i))).build(
+        t,
+        trigger,
+        list,
+        |s: &mut App| s.close_column(),
+        layer,
+    )
 }
 
 /// The header's +: the types a new property can have.
@@ -626,12 +628,12 @@ fn add_property_menu(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                 Some(MenuAt::AddProperty)
             }
         });
-    let mut menu = Menu::new("col-add")
+    let mut menu = nu::DropdownMenu::new("col-add")
         .label("New property")
         .trigger(plus)
         .open(open)
-        .placement(Placement::BottomEnd)
-        .min_width(220.0)
+        .placement(nu::Placement::BottomEnd)
+        .width(220.0)
         .on_close(|s: &mut App| {
             if s.menu == Some(MenuAt::AddProperty) {
                 s.menu = None;
@@ -639,13 +641,12 @@ fn add_property_menu(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         });
     for &(kind, label) in schema::TYPES {
         menu = menu.item(
-            MenuItem::new(label)
-                .key(format!("new-{kind}"))
-                .lead(icon(kind_icon(kind), 16.0).color(look.muted()))
+            nu::DropdownMenuItem::new(format!("new-{kind}"), label)
+                .icon(kind_icon(kind))
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| s.add_property(kind, tx)),
         );
     }
-    menu.build(&look.k, layer)
+    menu.build(&look.t, layer)
 }
 
 /// A property type's mark, as Notion shows it beside property names.
@@ -698,42 +699,25 @@ fn property_picker(
     };
     let open = s.menu.as_ref() == Some(&at);
     let a = at.clone();
-    let trigger = row()
-        .key(format!("{}-button", name.to_lowercase()))
-        .h(32.0)
-        .px(10.0)
-        .gap(6.0)
-        .center_y()
-        .radius(10.0)
-        .continuous_corners()
-        .hover_fill(look.wash())
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label(name)
-        .child(icon(glyph, 14.0).color(if active {
-            look.tint(Tint::Blue)
+    let trigger = nu::Button::new(name)
+        .variant(if active {
+            nu::ButtonVariant::Outline
         } else {
-            look.muted()
-        }))
-        .child(
-            text(name)
-                .font(look.style(14.0, 20.0, 500.0))
-                .color(if active {
-                    look.tint(Tint::Blue)
-                } else {
-                    look.muted()
-                }),
-        )
-        .on_press(move |s: &mut App| s.menu = if open { None } else { Some(a.clone()) });
-    let mut menu = Menu::new(format!("{}-menu", name.to_lowercase()))
+            nu::ButtonVariant::GhostMuted
+        })
+        .icon(glyph)
+        .on_press(move |s: &mut App| s.menu = if open { None } else { Some(a.clone()) })
+        .build(&look.t)
+        .key(format!("{}-button", name.to_lowercase()));
+    let mut menu = nu::DropdownMenu::new(name.to_lowercase())
         .label(match which {
             Picker::Filter => "Filter by",
             Picker::Sort => "Sort by",
         })
         .trigger(trigger)
         .open(open)
-        .placement(Placement::BottomEnd)
-        .min_width(220.0)
+        .placement(nu::Placement::BottomEnd)
+        .width(220.0)
         .on_close(|s: &mut App| s.menu = None);
     for (i, c) in columns.iter().enumerate() {
         if which == Picker::Sort && s.db.sorts.iter().any(|(col, _)| *col == i) {
@@ -741,9 +725,8 @@ fn property_picker(
         }
         let kind = c.kind.clone();
         menu = menu.item(
-            MenuItem::new(c.name.clone())
-                .key(format!("{}-by-{}", name.to_lowercase(), c.name))
-                .lead(icon(kind_icon(&c.kind), 16.0).color(look.muted()))
+            nu::DropdownMenuItem::new(format!("by-{}", c.name), c.name.clone())
+                .icon(kind_icon(&c.kind))
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| match which {
                     Picker::Filter => {
                         s.add_filter(i, &kind);
@@ -753,7 +736,7 @@ fn property_picker(
                 }),
         );
     }
-    menu.build(&look.k, layer)
+    menu.build(&look.t, layer)
 }
 
 /// A filter as its pill reads: "Status: Done", "Due is before 2027-01-01", "Shipped".
@@ -869,18 +852,15 @@ fn rules_row(s: &App, columns: &[Column], look: &Look, layer: &mut Vec<El>) -> E
                 tx.focus("rule-value", false);
             }
         });
-        line = line.child(
-            Popover::new(format!("rule-pop-{i}"))
-                .label(format!("Filter by {}", column.name))
-                .trigger(pill)
-                .open(open)
-                .placement(Placement::BottomStart)
-                .padding(6.0)
-                .width(280.0)
-                .child(rule_editor(s, i, rule, column, look))
-                .on_close(|s: &mut App| s.close_filter())
-                .build(&look.k, layer),
-        );
+        line = line.child(crate::ui::Pop::new(format!("rule-pop-{i}"), open).build(
+            &look.t,
+            pill,
+            crate::ui::list()
+                .w(280.0)
+                .child(rule_editor(s, i, rule, column, look)),
+            |s: &mut App| s.close_filter(),
+            layer,
+        ));
     }
     line.child(
         row()
@@ -904,29 +884,7 @@ fn rules_row(s: &App, columns: &[Column], look: &Look, layer: &mut Vec<El>) -> E
 
 /// A menu-like row in the filter's popover: a condition or a choice, ticked when it's the one.
 fn pick_row(key: String, label: String, on: bool, lead: Option<El>, look: &Look) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(30.0)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(8.0)
-        .hover_fill(look.wash())
-        .cursor(Cursor::Pointer)
-        .role("menuitemradio")
-        .checked(on)
-        .label(label.clone())
-        .children(lead)
-        .child(
-            text(label)
-                .font(look.style(14.0, 20.0, 400.0))
-                .color(look.text())
-                .truncate()
-                .shrink(),
-        )
-        .child(spacer())
-        .children(on.then(|| icon(&icons::CHECK, 14.0).color(look.muted())))
+    crate::ui::item(&look.t, key, label, lead, Some(on))
 }
 
 /// The open filter: its property, its condition (a list to pick from when opened), and the
@@ -947,38 +905,22 @@ fn rule_editor(s: &App, i: usize, rule: &filters::Rule, column: &Column, look: &
                 .shrink(),
         )
         .child(
-            row()
-                .key("rule-op")
-                .h(24.0)
-                .px(6.0)
-                .gap(2.0)
-                .radius(6.0)
-                .center_y()
-                .hover_fill(look.wash())
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label(format!("Condition: {}", rule.op.label()))
-                .child(
-                    text(rule.op.label())
-                        .font(look.style(13.0, 18.0, 500.0))
-                        .color(look.text()),
-                )
-                .child(icon(&icons::CHEVRON_DOWN, 12.0).color(look.muted()))
-                .on_press(|s: &mut App| s.db.op_open = !s.db.op_open),
+            nu::Button::new(rule.op.label())
+                .variant(nu::ButtonVariant::Ghost)
+                .size(nu::ButtonSize::Xs)
+                .trailing_icon(&icons::CHEVRON_DOWN)
+                .on_press(|s: &mut App| s.db.op_open = !s.db.op_open)
+                .build(&look.t)
+                .key("rule-op"),
         )
         .child(spacer())
         .child(
-            row()
-                .key("rule-remove")
-                .size(26.0, 26.0)
-                .radius(6.0)
-                .center()
-                .hover_fill(look.wash())
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label("Delete filter")
-                .child(icon(&icons::TRASH, 14.0).color(look.muted()))
-                .on_press(move |s: &mut App| s.remove_filter(i)),
+            nu::Button::icon_only(&icons::TRASH, "Delete filter")
+                .variant(nu::ButtonVariant::GhostMuted)
+                .size(nu::ButtonSize::Xs)
+                .on_press(move |s: &mut App| s.remove_filter(i))
+                .build(&look.t)
+                .key("rule-remove"),
         );
     let mut body = col().key("rule-editor").w_full().gap(2.0).child(head);
     if s.db.op_open {
@@ -1034,21 +976,14 @@ fn rule_editor(s: &App, i: usize, rule: &filters::Rule, column: &Column, look: &
     };
     body.child(
         row().w_full().px(2.0).pb(2.0).child(
-            text_input(&s.rule_edit, look.style(14.0, 20.0, 400.0))
-                .key("rule-value")
-                .w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(8.0)
-                .fill(look.wash())
-                .single_line()
-                .color(look.text())
-                .caret(look.fg(1.0), look.fg(0.18))
-                .placeholder(hint, look.faint())
+            nu::Input::new(&s.rule_edit)
+                .size(nu::InputSize::Sm)
+                .placeholder(hint)
                 .label(format!("{} {}", column.name, rule.op.label()))
                 .on_edit(|s: &mut App| &mut s.rule_edit)
                 .on_submit(|s: &mut App, _: &mut Tx| s.close_filter())
-                .on_escape(|s: &mut App, _: &mut Tx| s.close_filter()),
+                .build(&look.t)
+                .key("rule-value"),
         ),
     )
 }

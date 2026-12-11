@@ -12,6 +12,8 @@ description = "A native Notion client, drawn by Rune."
 rune = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543", features = ["mermaid", "math"] }
 # Notra UI's components, drawn with Rune (the same Rune rev as above).
+# Its unstyled behaviour, for the popovers Notra has no component for.
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "7415d79504eea87add368bc7c82bbaacaf7ea543" }
 notra-ui-rune = { git = "https://github.com/lassejlv/notra-ui-rune", rev = "bb4081ef4bb31acf990770716da967c97755dd71" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

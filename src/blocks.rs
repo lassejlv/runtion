@@ -757,25 +757,15 @@ pub fn prop_value(
                     .options
                     .iter()
                     .any(|(o, _)| o.eq_ignore_ascii_case(&query));
+            let t = &look.t;
             let find = row().w_full().px(4.0).pt(2.0).pb(4.0).child(
-                text_input(&s.option_query, look.style(14.0, 20.0, 400.0))
-                    .key("opt-query")
-                    .w_full()
-                    .px(8.0)
-                    .py(5.0)
-                    .radius(8.0)
-                    .fill(look.wash())
-                    .single_line()
-                    .color(look.text())
-                    .caret(look.fg(1.0), look.fg(0.18))
-                    .placeholder(
-                        if col.kind == "status" {
-                            "Search for an option"
-                        } else {
-                            "Search or add an option"
-                        },
-                        look.faint(),
-                    )
+                nu::Input::new(&s.option_query)
+                    .size(nu::InputSize::Sm)
+                    .placeholder(if col.kind == "status" {
+                        "Search for an option"
+                    } else {
+                        "Search or add an option"
+                    })
                     .label("Search options")
                     .on_edit(|s: &mut App| &mut s.option_query)
                     .on_submit({
@@ -783,37 +773,26 @@ pub fn prop_value(
                         move |s: &mut App, tx: &mut Tx| {
                             s.submit_option(t.as_deref(), &n, multi, &current, tx.clock())
                         }
-                    }),
+                    })
+                    .build(t)
+                    .key("opt-query"),
             );
-            let mut menu = Menu::new(match page {
-                None => format!("prop-menu-{name}"),
-                Some(p) => format!("prop-menu-{p}-{name}"),
-            })
-            .label(name.to_owned())
-            .trigger(trigger)
-            .open(open)
-            .placement(Placement::BottomStart)
-            .min_width(200.0)
-            .on_close(|s: &mut App| s.menu = None)
-            .custom(find);
+            let mut list = crate::ui::list().child(find);
             let low = query.to_lowercase();
             for (opt, tint) in &col.options {
                 if !opt.to_lowercase().contains(&low) {
                     continue;
                 }
                 let chosen = value.chosen.contains(opt);
-                let (n, o, current, t) =
+                let (n, o, current, tg) =
                     (n.clone(), opt.clone(), value.chosen.clone(), target.clone());
                 let dot = row()
                     .size(10.0, 10.0)
                     .radius(5.0)
                     .fill(tint.map_or(look.faint(), |t| look.tint(t)));
-                menu = menu.item(
-                    MenuItem::new(opt.clone())
-                        .key(format!("opt-{opt}"))
-                        .lead(dot)
-                        .checked(chosen)
-                        .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                list = list.child(
+                    crate::ui::item(t, format!("opt-{opt}"), opt.clone(), Some(dot), Some(chosen))
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
                             let v = if multi {
                                 let mut next = current.clone();
                                 if chosen {
@@ -825,37 +804,48 @@ pub fn prop_value(
                             } else {
                                 PropValue::Choose(Some(o.clone()))
                             };
-                            s.set_prop_on(t.as_deref(), &n, v, tx.clock());
+                            s.set_prop_on(tg.as_deref(), &n, v, tx.clock());
                         }),
                 );
             }
             if creates {
-                let (n, t, current) = (n.clone(), target.clone(), value.chosen.clone());
-                menu = menu.item(
-                    MenuItem::new(format!("Create “{query}”"))
-                        .key("opt-create")
-                        .icon(&icons::PLUS)
-                        .on_select_tx(move |s: &mut App, tx: &mut Tx| {
-                            s.submit_option(t.as_deref(), &n, multi, &current, tx.clock())
-                        }),
+                let (n, tg, current) = (n.clone(), target.clone(), value.chosen.clone());
+                list = list.child(
+                    crate::ui::item(
+                        t,
+                        "opt-create",
+                        format!("Create “{query}”"),
+                        Some(crate::ui::glyph(t, &icons::PLUS)),
+                        None,
+                    )
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        s.submit_option(tg.as_deref(), &n, multi, &current, tx.clock())
+                    }),
                 );
             }
             if !value.chosen.is_empty() && col.kind != "status" && query.is_empty() {
-                let (n, t) = (n.clone(), target.clone());
-                menu = menu
-                    .separator()
-                    .item(MenuItem::new("Clear").key("opt-clear").on_select_tx(
+                let (n, tg) = (n.clone(), target.clone());
+                list = list.child(crate::ui::separator(t)).child(
+                    crate::ui::item(t, "opt-clear", "Clear", None, None).on_press(
                         move |s: &mut App, tx: &mut Tx| {
                             let v = if multi {
                                 PropValue::Many(Vec::new())
                             } else {
                                 PropValue::Choose(None)
                             };
-                            s.set_prop_on(t.as_deref(), &n, v, tx.clock());
+                            s.set_prop_on(tg.as_deref(), &n, v, tx.clock());
                         },
-                    ));
+                    ),
+                );
             }
-            menu.build(&look.k, layer)
+            crate::ui::Pop::new(
+                match page {
+                    None => format!("prop-menu-{name}"),
+                    Some(p) => format!("prop-menu-{p}-{name}"),
+                },
+                open,
+            )
+            .build(t, trigger, list.w(240.0), |s: &mut App| s.menu = None, layer)
         }
         _ => {
             if let Some(edit) = s

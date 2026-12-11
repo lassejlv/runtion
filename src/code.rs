@@ -5,7 +5,7 @@
 use rune::{Cursor, El, Key, KeyEvent, TextEdit, Tx, col, row, spacer, text, text_input};
 use rune_kit::markdown::MarkdownStyle;
 use rune_kit::syntax::{Highlighter, SyntaxTheme};
-use rune_kit::{Markdown, Menu, MenuItem, Placement};
+use rune_kit::Markdown;
 use serde_json::json;
 
 use crate::notion::{self, Block, BlockKind, Text};
@@ -398,18 +398,11 @@ pub fn code_block(
             }
         });
     let query = s.option_query.text.trim().to_lowercase();
+    let t = &look.t;
     let find = row().w_full().px(4.0).pt(2.0).pb(4.0).child(
-        text_input(&s.option_query, look.style(14.0, 20.0, 400.0))
-            .key("lang-query")
-            .w_full()
-            .px(8.0)
-            .py(5.0)
-            .radius(8.0)
-            .fill(look.wash())
-            .single_line()
-            .color(look.text())
-            .caret(look.fg(1.0), look.fg(0.18))
-            .placeholder("Search for a language", look.faint())
+        notra_ui::Input::new(&s.option_query)
+            .size(notra_ui::InputSize::Sm)
+            .placeholder("Search for a language")
             .label("Search languages")
             .on_edit(|s: &mut App| &mut s.option_query)
             .on_submit({
@@ -420,29 +413,39 @@ pub fn code_block(
                         s.set_language(&id, l);
                     }
                 }
-            }),
+            })
+            .build(t)
+            .key("lang-query"),
     );
-    let mut menu = Menu::new(format!("lang-menu-{}", b.id))
-        .label("Language")
-        .trigger(trigger)
-        .open(open)
-        .placement(Placement::BottomStart)
-        .min_width(220.0)
-        .on_close(|s: &mut App| s.menu = None)
-        .custom(find);
+    let mut rows = col().w_full().gap(2.0);
     for &l in LANGUAGES
         .iter()
         .filter(|l| l.contains(query.as_str()))
         .take(40)
     {
         let id = b.id.clone();
-        menu = menu.item(
-            MenuItem::new(capital(l))
-                .key(format!("lang-{l}"))
-                .checked(l == language)
-                .on_select(move |s: &mut App| s.set_language(&id, l)),
+        rows = rows.child(
+            crate::ui::item(t, format!("lang-{l}"), capital(l), None, Some(l == language))
+                .on_press(move |s: &mut App| s.set_language(&id, l)),
         );
     }
+    let content = crate::ui::list().w(240.0).child(find).child(
+        col()
+            .key("lang-list")
+            .w_full()
+            .max_h(320.0)
+            .child(rows)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            }),
+    );
+    let menu = crate::ui::Pop::new(format!("lang-menu-{}", b.id), open).build(
+        t,
+        trigger,
+        content,
+        |s: &mut App| s.menu = None,
+        layer,
+    );
     let mut block = col()
         .w_full()
         .my(4.0)
@@ -456,7 +459,7 @@ pub fn code_block(
                 .px(16.0)
                 .pt(8.0)
                 .center_y()
-                .child(menu.build(k, layer))
+                .child(menu)
                 .child(spacer())
                 .child(copy),
         )

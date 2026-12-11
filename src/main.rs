@@ -16,6 +16,7 @@ mod database;
 mod demo;
 mod icons;
 mod notion;
+mod updater;
 mod view;
 mod worker;
 
@@ -125,6 +126,61 @@ pub struct DbView {
     pub sort: Option<(usize, bool)>,
 }
 
+/// Where the updater is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Update {
+    Idle,
+    Checking,
+    UpToDate,
+    /// A newer release, waiting for the person when automatic installs are off.
+    Available(updater::Release),
+    Installing(String),
+    /// Installed; it runs from the next start.
+    Ready(String),
+    Failed(String),
+}
+
+/// The updater's thread: one check or install at a time, answers posted for `poll`.
+pub struct Updates {
+    done: std::sync::Arc<std::sync::Mutex<Vec<Update>>>,
+    waker: rune::Waker,
+}
+
+impl Updates {
+    fn run(&self, release: Option<updater::Release>, install: bool) {
+        let done = std::sync::Arc::clone(&self.done);
+        let waker = std::sync::Arc::clone(&self.waker);
+        let _ = std::thread::Builder::new()
+            .name("runtion-update".into())
+            .spawn(move || {
+                let post = |u: Update| {
+                    done.lock().expect("update results").push(u);
+                    waker();
+                };
+                let release = match release {
+                    Some(r) => r,
+                    None => match updater::check() {
+                        Ok(Some(r)) => r,
+                        Ok(None) => return post(Update::UpToDate),
+                        Err(e) => return post(Update::Failed(e)),
+                    },
+                };
+                if !install {
+                    return post(Update::Available(release));
+                }
+                post(Update::Installing(release.version.clone()));
+                post(match updater::install(&release) {
+                    Ok(()) => Update::Ready(release.version),
+                    Err(e) => Update::Failed(e),
+                });
+            });
+    }
+
+    fn take(&self) -> Vec<Update> {
+        std::mem::take(&mut *self.done.lock().expect("update results"))
+    }
+}
+
 pub struct Trashed {
     pub id: String,
     pub kind: Kind,
@@ -176,6 +232,11 @@ pub struct App {
     pub translucent: bool,
     /// Scenes set this to render the translucent look headless, where nothing blurs the desktop.
     pub assume_blur: bool,
+    pub update: Update,
+    /// Install updates as soon as they're found.
+    pub auto_update: bool,
+    updates: Option<Updates>,
+    next_update_check: f64,
     image_cache: Option<ImageCache>,
     prefs: Prefs,
     worker: Option<Worker>,
@@ -220,6 +281,10 @@ impl App {
             copied_until: 0.0,
             translucent: true,
             assume_blur: false,
+            update: Update::Idle,
+            auto_update: true,
+            updates: None,
+            next_update_check: 0.0,
             image_cache: None,
             prefs: Prefs::memory(),
             worker: None,
@@ -245,6 +310,7 @@ impl App {
         let prefs = Prefs::open(PREFS_ID);
         let mut s = App::demo();
         s.translucent = prefs.get("translucent").unwrap_or(true);
+        s.auto_update = prefs.get("auto_update").unwrap_or(true);
         if let Some(w) = prefs.get::<f32>("sidebar") {
             s.sidebar = PaneState::new(w).range(200.0, 420.0);
         }
@@ -508,6 +574,39 @@ impl App {
         if let Err(e) = self.prefs.set("translucent", &self.translucent) {
             self.notice = Some((format!("Couldn't save the setting: {e}"), f64::MAX));
         }
+    }
+
+    /// "Check for updates": looks now, and installs what it finds.
+    pub fn check_for_updates(&mut self, now: f64) {
+        self.menu = None;
+        if !updater::enabled() {
+            self.say("Updates are off in development builds.", now);
+            return;
+        }
+        if matches!(
+            self.update,
+            Update::Checking | Update::Installing(_) | Update::Ready(_)
+        ) {
+            return;
+        }
+        if let Some(u) = &self.updates {
+            self.update = Update::Checking;
+            u.run(None, true);
+        }
+    }
+
+    pub fn install_update(&mut self) {
+        if let (Update::Available(r), Some(u)) = (&self.update, &self.updates) {
+            let r = r.clone();
+            self.update = Update::Installing(r.version.clone());
+            u.run(Some(r), true);
+        }
+    }
+
+    pub fn toggle_auto_update(&mut self) {
+        self.auto_update = !self.auto_update;
+        self.menu = None;
+        let _ = self.prefs.set("auto_update", &self.auto_update);
     }
 
     pub fn toggle_comments(&mut self) {
@@ -1527,6 +1626,10 @@ pub fn notion_page_id(url: &str) -> Option<String> {
 
 fn setup(s: &mut App, waker: rune::Waker) {
     s.image_cache = Some(ImageCache::new(waker.clone()));
+    s.updates = Some(Updates {
+        done: std::sync::Arc::default(),
+        waker: waker.clone(),
+    });
     if s.sync != Sync::Demo || std::env::var_os("RUNTION_DEMO").is_some() {
         return;
     }
@@ -1559,6 +1662,33 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if s.copied.is_some() && now >= s.copied_until {
         s.copied = None;
         changed = true;
+    }
+    let found = s.updates.as_ref().map(Updates::take).unwrap_or_default();
+    for u in found {
+        if matches!(s.update, Update::Checking) && u == Update::UpToDate && now > 1.0 {
+            s.say(
+                format!("Runtion {} is the newest version.", updater::VERSION),
+                now,
+            );
+        }
+        s.update = u;
+        changed = true;
+    }
+    if updater::enabled() && s.updates.is_some() {
+        if s.next_update_check == 0.0 {
+            s.next_update_check = now + 5.0;
+        }
+        if now >= s.next_update_check {
+            s.next_update_check = now + 6.0 * 3600.0;
+            if matches!(
+                s.update,
+                Update::Idle | Update::UpToDate | Update::Failed(_)
+            ) && let Some(u) = &s.updates
+            {
+                u.run(None, s.auto_update);
+            }
+        }
+        wake_by(tx, s.next_update_check - now);
     }
     let done = s.worker.as_ref().map(Worker::take).unwrap_or_default();
     for d in done {
@@ -1758,6 +1888,10 @@ fn spec() -> AppSpec<App> {
                 if let Some(t) = &mut s.trashed {
                     t.until = f64::MAX;
                 }
+            }),
+            ("update-ready", |s| s.update = Update::Ready("0.2.0".into())),
+            ("update-installing", |s| {
+                s.update = Update::Installing("0.2.0".into())
             }),
             ("solid", |s| s.translucent = false),
         ],

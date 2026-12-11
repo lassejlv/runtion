@@ -850,6 +850,21 @@ fn fmt_number(n: f64) -> String {
     }
 }
 
+/// An HTTP agent that reports error statuses as answers, using the platform's TLS where Rust
+/// has a native binding to it.
+pub fn agent(timeout_secs: u64) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(timeout_secs)))
+        .http_status_as_error(false);
+    #[cfg(any(windows, target_os = "macos"))]
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .build(),
+    );
+    config.build().into()
+}
+
 pub struct Client {
     agent: ureq::Agent,
     token: String,
@@ -857,12 +872,10 @@ pub struct Client {
 
 impl Client {
     pub fn new(token: String) -> Client {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(30)))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        Client { agent, token }
+        Client {
+            agent: agent(30),
+            token,
+        }
     }
 
     fn send(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {

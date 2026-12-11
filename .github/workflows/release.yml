@@ -1,0 +1,126 @@
+name: Release
+
+# Builds every platform when a release is published and attaches the downloads to it:
+# a ready-to-run archive per platform, plus the bare binary and its SHA-256 that the in-app
+# updater fetches. Run it by hand for an existing tag from the Actions tab.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and upload to (for example v0.1.0)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, target: aarch64-apple-darwin }
+          - { os: macos-14, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxi-dev libxrandr-dev libvulkan-dev libfontconfig-dev libdbus-1-dev
+
+      - name: Rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              curl -sSfL -o rustup-init.exe "https://static.rust-lang.org/rustup/dist/$( [ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x86_64 )-pc-windows-msvc/rustup-init.exe"
+              ./rustup-init.exe -y --profile minimal --default-toolchain none
+              echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+              export PATH="$USERPROFILE/.cargo/bin:$PATH"
+            else
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+              echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+              export PATH="$HOME/.cargo/bin:$PATH"
+            fi
+          fi
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Version from the tag
+        run: |
+          version="${TAG#v}"
+          perl -0pi -e "s/^version = \".*?\"/version = \"$version\"/m" Cargo.toml
+          grep -m1 '^version' Cargo.toml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package
+        run: |
+          t=${{ matrix.target }}
+          mkdir -p dist
+          case "$t" in
+            *windows*)
+              exe=target/$t/release/runtion.exe
+              cp "$exe" "dist/runtion-$t.exe"
+              mkdir -p "pkg/Runtion"
+              cp "$exe" README.md "pkg/Runtion/"
+              (cd pkg && 7z a -tzip "../dist/Runtion-$VERSION-$t.zip" Runtion >/dev/null)
+              (cd dist && sha256sum "runtion-$t.exe" > "runtion-$t.exe.sha256")
+              ;;
+            *apple*)
+              bin=target/$t/release/runtion
+              cp "$bin" "dist/runtion-$t"
+              app=pkg/Runtion.app
+              mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+              cp "$bin" "$app/Contents/MacOS/runtion"
+              sed "s/VERSION/$VERSION/g" packaging/Info.plist > "$app/Contents/Info.plist"
+              mkdir -p Runtion.iconset
+              for s in 16 32 128 256 512; do
+                sips -z $s $s packaging/icon.png --out "Runtion.iconset/icon_${s}x${s}.png" >/dev/null
+                sips -z $((s*2)) $((s*2)) packaging/icon.png --out "Runtion.iconset/icon_${s}x${s}@2x.png" >/dev/null
+              done
+              iconutil -c icns Runtion.iconset -o "$app/Contents/Resources/Runtion.icns"
+              ditto -c -k --keepParent "$app" "dist/Runtion-$VERSION-$t.zip"
+              (cd dist && shasum -a 256 "runtion-$t" > "runtion-$t.sha256")
+              ;;
+            *)
+              bin=target/$t/release/runtion
+              cp "$bin" "dist/runtion-$t"
+              mkdir -p "pkg/runtion-$VERSION"
+              cp "$bin" README.md packaging/runtion.desktop "pkg/runtion-$VERSION/"
+              cp packaging/icon.png "pkg/runtion-$VERSION/runtion.png"
+              tar -C pkg -czf "dist/runtion-$VERSION-$t.tar.gz" "runtion-$VERSION"
+              (cd dist && sha256sum "runtion-$t" > "runtion-$t.sha256")
+              ;;
+          esac
+          ls -la dist
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

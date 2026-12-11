@@ -15,7 +15,7 @@ use rune_kit::{
 
 use crate::icons;
 use crate::notion::{Body, Icon as PageIcon, Kind, Parent, Tint};
-use crate::{App, Comments, Load, MenuAt, Sync};
+use crate::{App, Comments, Load, MenuAt, Sync, Update};
 
 /// How much of the page colour frosts the blurred desktop: about 30% where the system material
 /// carries its own tint (macOS, Windows), more over Wayland's untinted compositor blur.
@@ -295,6 +295,46 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         }
     }
     let mut footer = col().key("nav-footer").w_full().gap(6.0);
+    match &s.update {
+        Update::Ready(v) => {
+            footer = footer.child(
+                SidebarRow::new("Restart to update")
+                    .icon(&icons::REFRESH)
+                    .detail(v.clone())
+                    .on_select(|_: &mut App, tx: &mut Tx| tx.relaunch())
+                    .build(k)
+                    .key("update-restart"),
+            );
+        }
+        Update::Available(r) => {
+            footer = footer.child(
+                SidebarRow::new("Update available")
+                    .icon(&icons::DOWNLOAD)
+                    .detail(r.version.clone())
+                    .on_select(|s: &mut App, _: &mut Tx| s.install_update())
+                    .build(k)
+                    .key("update-install"),
+            );
+        }
+        Update::Installing(v) => {
+            footer = footer.child(
+                row()
+                    .key("update-installing")
+                    .w_full()
+                    .h(32.0)
+                    .px(10.0)
+                    .gap(8.0)
+                    .center_y()
+                    .child(Spinner::new().size(14.0).build(k))
+                    .child(
+                        text(format!("Updating to {v}"))
+                            .font(k.ty.ui)
+                            .color(look.muted()),
+                    ),
+            );
+        }
+        _ => {}
+    }
     if s.sync == Sync::Demo {
         footer = footer.child(
             text("Demo workspace. Set NOTION_TOKEN to open yours.")
@@ -359,6 +399,26 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                 .icon(&icons::ARROW_RETURN)
                 .shortcut(shortcut("R"))
                 .on_select(|s: &mut App| s.reload()),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Check for updates")
+                .key("menu-update")
+                .icon(&icons::DOWNLOAD)
+                .description(match &s.update {
+                    Update::Checking => "Checking…".to_owned(),
+                    Update::Installing(v) => format!("Updating to {v}"),
+                    Update::Ready(v) => format!("{v} is ready. Restart to use it"),
+                    Update::Failed(e) => e.clone(),
+                    _ => format!("Runtion {}", crate::updater::VERSION),
+                })
+                .on_select_tx(|s: &mut App, tx: &mut Tx| s.check_for_updates(tx.clock())),
+        )
+        .item(
+            MenuItem::new("Install updates automatically")
+                .key("menu-auto-update")
+                .checked(s.auto_update)
+                .on_select(|s: &mut App| s.toggle_auto_update()),
         )
         .separator()
         .item(

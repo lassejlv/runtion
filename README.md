@@ -33,6 +33,23 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 
 Every write goes straight to Notion, in order, on a background thread. The window never waits on the network.
 
+## Download
+
+Grab the build for your computer from the [latest release](https://github.com/lassejlv/runtion/releases/latest):
+
+| Platform | File |
+| --- | --- |
+| macOS, Apple silicon | `Runtion-<version>-aarch64-apple-darwin.zip` |
+| macOS, Intel | `Runtion-<version>-x86_64-apple-darwin.zip` |
+| Windows, x64 | `Runtion-<version>-x86_64-pc-windows-msvc.zip` |
+| Windows, Arm | `Runtion-<version>-aarch64-pc-windows-msvc.zip` |
+| Linux, x64 | `runtion-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux, Arm | `runtion-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+
+The builds aren't signed yet. On macOS, unzip, move Runtion to Applications, then right-click it → **Open** the first time. On Windows, choose **More info** → **Run anyway** if SmartScreen asks.
+
+**Updates install themselves.** Runtion checks for a new release at start and every six hours, downloads the one for your computer, checks it against the release's SHA-256, and swaps it in. **Restart to update** appears at the bottom of the sidebar when it's ready. Turn this off, or check now, from the account menu at the bottom of the sidebar.
+
 ## Run it
 
 1. Make an internal integration at [notion.so/my-integrations](https://www.notion.so/my-integrations). Give it Read, Update and Insert content, and Read and Insert comments for the comments pane.
@@ -56,6 +73,10 @@ Rust 1.99.1 or newer (pinned in `rust-toolchain.toml`). On Linux you need the us
 - [Building from source](docs/building.md)
 - [Troubleshooting](docs/troubleshooting.md)
 
+## Releasing
+
+Publish a release on GitHub with a tag like `v0.2.0`. The [Release workflow](.github/workflows/release.yml) builds macOS (arm64, x64), Windows (x64, arm64) and Linux (x64, arm64) with the tag's version, and attaches the downloads above plus the bare binaries and `.sha256` files the updater reads. Apps already out there pick it up within six hours. To rebuild an existing release, run the workflow by hand from the Actions tab with its tag.
+
 ## Develop
 
 ```sh
@@ -74,6 +95,7 @@ Rune is pre-release: every Rune crate and the `[patch.crates-io]` table pin `dev
 | `src/notion.rs` | The Notion API: reading blocks and databases, every write |
 | `src/worker.rs` | Background reads, and the one ordered writer thread |
 | `src/cache.rs` | The offline copy on disk |
+| `src/updater.rs` | Finding, checking and installing a newer release |
 | `src/view.rs` | Shell, sidebar, toolbar, menus, search, comments, dialogs |
 | `src/blocks.rs` | A page and its blocks |
 | `src/database.rs` | A database as a table |

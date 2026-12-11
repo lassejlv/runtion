@@ -47,6 +47,11 @@ pub static COMMENT: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H17A4 4 0 0 1 21 7V14A3 3 0 0 1 18 17H15.75A1.5 1.5 0 0 0 14.55 17.6L12.8 19.93A1 1 0 0 1 11.2 19.93L9.45 17.6A1.5 1.5 0 0 0 8.25 17H6A3 3 0 0 1 3 14V7A4 4 0 0 1 7 3Z"/> <path d="M8 8H16"/> <path d="M8 12H13"/></g>"#,
 };
+pub static DOWNLOAD: Icon = Icon {
+    name: "lunicons-download",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/> <path d="M12 3V15"/> <path d="M7 10L12 15L17 10"/></g>"#,
+};
 pub static EXTERNAL_LINK: Icon = Icon {
     name: "lunicons-external-link",
     view: 24.0,
@@ -86,6 +91,11 @@ pub static PLUS: Icon = Icon {
     name: "lunicons-plus",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5V19"/> <path d="M5 12H19"/></g>"#,
+};
+pub static REFRESH: Icon = Icon {
+    name: "lunicons-refresh",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.49 15A9 9 0 1 1 20.49 9"/> <path d="M14 9H20V3"/></g>"#,
 };
 pub static SEARCH: Icon = Icon {
     name: "lunicons-search",

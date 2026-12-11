@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Runtion
+Comment=A native Notion client
+Exec=runtion
+Icon=runtion
+Categories=Office;Utility;
+Terminal=false
+StartupWMClass=runtion

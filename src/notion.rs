@@ -668,8 +668,83 @@ pub enum Body {
     },
     Database {
         columns: Vec<Column>,
+        /// The rows of the view showing.
         rows: Vec<Row>,
+        /// The database's own views, as tabs, in Notion's order.
+        #[serde(default)]
+        views: Vec<View>,
+        /// The data source the rows come from.
+        #[serde(default)]
+        source: String,
     },
+}
+
+/// One of a database's saved views: how it lays its rows out and which it shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    pub id: String,
+    pub name: String,
+    /// table, board, list, gallery, calendar, timeline, chart, form, map or dashboard.
+    pub layout: String,
+    #[serde(default)]
+    pub filter: Option<Value>,
+    #[serde(default)]
+    pub sorts: Option<Value>,
+    /// A board's grouping property, by id.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// The properties it shows, by id, in its order; empty shows them all.
+    #[serde(default)]
+    pub shown: Vec<String>,
+    /// A calendar's or timeline's date property, by id.
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+impl View {
+    fn parse(v: &Value) -> View {
+        let config = &v["configuration"];
+        let shown = config["properties"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|p| p["visible"].as_bool().unwrap_or(true))
+                    .filter_map(|p| p["property_id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Sorts as a query takes them: by property or timestamp, and a direction.
+        let sorts = v["sorts"].as_array().map(|a| {
+            Value::Array(
+                a.iter()
+                    .map(|s| {
+                        let mut o = json!({ "direction": s["direction"].clone() });
+                        if let Some(p) = s["property"].as_str() {
+                            o["property"] = json!(p);
+                        } else if let Some(t) = s["timestamp"].as_str() {
+                            o["timestamp"] = json!(t);
+                        }
+                        o
+                    })
+                    .collect(),
+            )
+        });
+        View {
+            id: v["id"].as_str().unwrap_or_default().to_owned(),
+            name: v["name"].as_str().unwrap_or("Untitled view").to_owned(),
+            layout: v["type"].as_str().unwrap_or("table").to_owned(),
+            filter: Some(v["filter"].clone()).filter(|f| !f.is_null()),
+            sorts: sorts.filter(|s| s.as_array().is_some_and(|a| !a.is_empty())),
+            group: config["group_by"]["property_id"]
+                .as_str()
+                .map(str::to_owned),
+            shown,
+            date: config["date_property_id"]
+                .as_str()
+                .or_else(|| config["date_property"]["property_id"].as_str())
+                .map(str::to_owned),
+        }
+    }
 }
 
 /// One opened page or database.
@@ -1332,9 +1407,31 @@ impl Client {
         Ok(columns)
     }
 
-    fn database(&self, id: &str) -> Result<Doc, String> {
-        let (d, ds) = self.data_source(id)?;
-        let columns = self.columns(&ds)?;
+    /// A database's saved views, as Notion lists them. Empty when the API can't give them.
+    fn views(&self, database: &str) -> Vec<View> {
+        let Ok(list) = self.send("GET", &format!("views?database_id={database}"), None) else {
+            return Vec::new();
+        };
+        list["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["id"].as_str())
+            .take(12)
+            .filter_map(|id| self.send("GET", &format!("views/{id}"), None).ok())
+            .map(|v| View::parse(&v))
+            .filter(|v| !v.id.is_empty())
+            .collect()
+    }
+
+    /// The rows of data source `source`, with a view's filter and sorts when given.
+    pub fn query_rows(
+        &self,
+        source: &str,
+        columns: &[Column],
+        filter: Option<&Value>,
+        sorts: Option<&Value>,
+    ) -> Result<Vec<Row>, String> {
         // Lists return only the title unless asked for more; ask for every column shown.
         let props: String = columns
             .iter()
@@ -1345,12 +1442,18 @@ impl Client {
         let mut cursor: Option<String> = None;
         while rows.len() < MAX_ROWS {
             let mut body = json!({ "page_size": 100, "result_type": "page" });
+            if let Some(f) = filter {
+                body["filter"] = f.clone();
+            }
+            if let Some(s) = sorts {
+                body["sorts"] = s.clone();
+            }
             if let Some(c) = &cursor {
                 body["start_cursor"] = json!(c);
             }
             let v = self.send(
                 "POST",
-                &format!("data_sources/{ds}/query?{props}"),
+                &format!("data_sources/{source}/query?{props}"),
                 Some(body),
             )?;
             for r in v["results"].as_array().into_iter().flatten() {
@@ -1367,6 +1470,37 @@ impl Client {
                 _ => break,
             }
         }
+        Ok(rows)
+    }
+
+    /// A view's rows, as near as Notion allows: a view whose saved filter no longer fits the
+    /// database (a choice since deleted, say) shows its rows unfiltered rather than none.
+    pub fn view_rows(
+        &self,
+        source: &str,
+        columns: &[Column],
+        filter: Option<&Value>,
+        sorts: Option<&Value>,
+    ) -> Result<Vec<Row>, String> {
+        self.query_rows(source, columns, filter, sorts)
+            .or_else(|e| match filter {
+                Some(_) => self.query_rows(source, columns, None, sorts),
+                None => Err(e),
+            })
+            .or_else(|_| self.query_rows(source, columns, None, None))
+    }
+
+    fn database(&self, id: &str) -> Result<Doc, String> {
+        let (d, ds) = self.data_source(id)?;
+        let columns = self.columns(&ds)?;
+        let views = self.views(id);
+        let first = views.first();
+        let rows = self.view_rows(
+            &ds,
+            &columns,
+            first.and_then(|v| v.filter.as_ref()),
+            first.and_then(|v| v.sorts.as_ref()),
+        )?;
         Ok(Doc {
             id: id.to_owned(),
             title: Text::parse(&d["title"]).to_plain(),
@@ -1375,7 +1509,12 @@ impl Client {
             cover: cover_url(&d["cover"]),
             title_prop: title_prop(),
             schema: Vec::new(),
-            body: Body::Database { columns, rows },
+            body: Body::Database {
+                columns,
+                rows,
+                views,
+                source: ds,
+            },
             edited: d["last_edited_time"]
                 .as_str()
                 .unwrap_or_default()

@@ -49,8 +49,40 @@ pub fn visible_rows<'a>(
 
 pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     let k = &look.k;
-    let Body::Database { columns, rows } = &d.body else {
+    let Body::Database {
+        columns,
+        rows,
+        views,
+        ..
+    } = &d.body
+    else {
         return el();
+    };
+    let view =
+        s.db.view
+            .as_ref()
+            .and_then(|v| views.iter().find(|x| &x.id == v))
+            .or(views.first());
+    // The columns the view shows, the title first, in the view's order.
+    let vis: Vec<usize> = match view.filter(|v| !v.shown.is_empty()) {
+        Some(v) => std::iter::once(0)
+            .chain(
+                v.shown
+                    .iter()
+                    .filter_map(|id| columns.iter().position(|c| &c.id == id).filter(|&i| i != 0)),
+            )
+            .collect(),
+        None => (0..columns.len()).collect(),
+    };
+    let view_group = || {
+        view.and_then(|v| v.group.as_ref())
+            .and_then(|g| columns.iter().position(|c| &c.id == g))
+            .or_else(|| group_column(columns))
+    };
+    let grouped = if s.db.board || view.is_some_and(|v| v.layout == "board") {
+        view_group()
+    } else {
+        None
     };
     let shown = visible_rows(rows, &s.db.filter, s.db.sort);
     let count = match (shown.len(), rows.len()) {
@@ -99,7 +131,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .color(look.muted()),
         )
         .child(spacer())
-        .children(group_column(columns).map(|_| {
+        .children(group_column(columns).filter(|_| views.is_empty()).map(|_| {
             SegmentedControl::new(&["Table", "Board"], Some(usize::from(s.db.board)))
                 .label("Layout")
                 .on_pick(|s: &mut App, i: usize, _: &mut Tx| s.db.board = i == 1)
@@ -122,13 +154,14 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         (_, "checkbox") => 110.0,
         _ => 190.0,
     };
-    let total: f32 = (0..columns.len()).map(width).sum();
+    let total: f32 = vis.iter().map(|&i| width(i)).sum();
     let mut head = row()
         .key("db-head")
         .w(total)
         .h(36.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], look.line());
-    for (i, c) in columns.iter().enumerate() {
+    for &i in &vis {
+        let c = &columns[i];
         let w = width(i);
         let sorted = s.db.sort.filter(|(col, _)| *col == i).map(|(_, asc)| asc);
         let mut label = row().gap(6.0).center_y().min_w(0.0).child(
@@ -184,7 +217,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 r.title.clone()
             })
             .on_press(move |s: &mut App| s.open_row(&id));
-        for (i, _) in columns.iter().enumerate() {
+        for &i in &vis {
             let content = if i == 0 {
                 let title = if r.title.trim().is_empty() {
                     "Untitled".to_owned()
@@ -281,8 +314,9 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .pb(120.0)
                 .gap(14.0)
                 .child(database_header(s, d, look, layer))
+                .children((!views.is_empty()).then(|| view_tabs(s, views, view, look)))
                 .child(bar)
-                .child(match group_column(columns).filter(|_| s.db.board) {
+                .child(match grouped {
                     Some(g) => board(&shown, columns, g, look),
                     None => col()
                         .key("db-table-scroll")
@@ -294,6 +328,67 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
+}
+
+/// The database's saved views as tabs, each with its layout's icon; the open one underlined.
+fn view_tabs(
+    s: &App,
+    views: &[crate::notion::View],
+    open: Option<&crate::notion::View>,
+    look: &Look,
+) -> El {
+    let k = &look.k;
+    let mut tabs = row()
+        .key("db-views")
+        .w_full()
+        .gap(2.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], look.line());
+    for v in views {
+        let active = open.is_some_and(|o| o.id == v.id);
+        let glyph = match v.layout.as_str() {
+            "board" => &icons::KANBAN,
+            "list" => &icons::LIST,
+            "gallery" => &icons::LAYOUT_GRID,
+            "calendar" => &icons::CALENDAR,
+            _ => &icons::TABLE,
+        };
+        let id = v.id.clone();
+        tabs = tabs.child(
+            row()
+                .key(format!("view-{}", v.id))
+                .h(34.0)
+                .px(8.0)
+                .gap(6.0)
+                .center_y()
+                .border_sides(
+                    [0.0, 0.0, 2.0, 0.0],
+                    if active {
+                        look.text()
+                    } else {
+                        rune::Color::TRANSPARENT
+                    },
+                )
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("tab")
+                .label(v.name.clone())
+                .focus_selected(active)
+                .child(icon(glyph, 14.0).color(if active { look.text() } else { look.muted() }))
+                .child(
+                    text(v.name.clone())
+                        .font(if active { k.ty.ui_medium } else { k.ty.ui })
+                        .color(if active { look.text() } else { look.muted() })
+                        .truncate()
+                        .max_w(180.0),
+                )
+                .on_press(move |s: &mut App| s.select_view(&id)),
+        );
+    }
+    if s.view_loading {
+        tabs = tabs.child(rune_kit::Spinner::new().size(12.0).build(k).ml(6.0));
+    }
+    tabs
 }
 
 /// The column a board groups by: the first status column, else the first select.

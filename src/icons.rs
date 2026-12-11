@@ -27,6 +27,11 @@ pub static BOLD: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12H13a4 4 0 0 1 0 8H7V4H12a4 4 0 0 1 0 8"/></g>"#,
 };
+pub static CALENDAR: Icon = Icon {
+    name: "lunicons-calendar",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/> <path d="M8 3V5"/> <path d="M16 3V5"/> <path d="M3 9H21"/> <path d="M8 13h0"/> <path d="M12 13h0"/> <path d="M16 13h0"/> <path d="M8 17h0"/> <path d="M12 17h0"/></g>"#,
+};
 pub static CARET_DOWN: Icon = Icon {
     name: "lunicons-caret-down",
     view: 24.0,
@@ -141,6 +146,16 @@ pub static ITALIC: Icon = Icon {
     name: "lunicons-italic",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H18"/> <path d="M6 20H14"/> <path d="M13.75 5L10.25 19"/></g>"#,
+};
+pub static KANBAN: Icon = Icon {
+    name: "lunicons-kanban",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/> <path d="M8 7V16"/> <path d="M12 7V11"/> <path d="M16 7V13"/></g>"#,
+};
+pub static LAYOUT_GRID: Icon = Icon {
+    name: "lunicons-layout-grid",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/> <rect x="14" y="3" width="7" height="7" rx="2"/> <rect x="3" y="14" width="7" height="7" rx="2"/> <rect x="14" y="14" width="7" height="7" rx="2"/></g>"#,
 };
 pub static LINK: Icon = Icon {
     name: "lunicons-link",

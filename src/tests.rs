@@ -902,6 +902,23 @@ fn search_lists_recent_pages_first() {
 }
 
 #[test]
+fn a_databases_saved_views_show_as_tabs() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    assert!(rt.find("view-v-all").is_some(), "the views are tabs");
+    assert!(rt.find("db-board").is_none());
+    tap(&mut rt, "view-v-board");
+    assert_eq!(rt.state.db.view.as_deref(), Some("v-board"));
+    assert!(
+        rt.find("db-board").is_some(),
+        "a board view groups by its property"
+    );
+    tap(&mut rt, "view-v-list");
+    assert!(rt.find("db-col-2").is_some(), "the view's own columns");
+    assert!(rt.find("db-col-1").is_none(), "and only those");
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1516,6 +1533,31 @@ fn live_writes_round_trip() {
     c.set_icon(&page.id, Kind::Page, Some("🦀"))
         .expect("the icon is set");
     c.trash(&page.id, Kind::Page).expect("and goes again");
+    // Every saved view of every database reads its own rows through Notion's query.
+    for i in items.iter().filter(|i| i.kind == Kind::Database).take(3) {
+        let Ok(doc) = c.open(&i.id, Kind::Database) else {
+            continue;
+        };
+        if let notion::Body::Database {
+            columns,
+            views,
+            source,
+            ..
+        } = &doc.body
+        {
+            eprintln!("{}: {} views", doc.title, views.len());
+            for v in views {
+                let rows = c.view_rows(source, columns, v.filter.as_ref(), v.sorts.as_ref());
+                assert!(
+                    rows.is_ok(),
+                    "view {} ({}): {:?}",
+                    v.name,
+                    v.layout,
+                    rows.err()
+                );
+            }
+        }
+    }
     let db = items
         .iter()
         .filter(|i| i.kind == Kind::Database)

@@ -143,6 +143,8 @@ pub enum Comments {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DbView {
+    /// The saved view showing, by id; `None` is the first.
+    pub view: Option<String>,
     pub board: bool,
     pub filter: String,
     /// Column index and ascending.
@@ -265,6 +267,8 @@ pub struct App {
     pub favorites: Vec<String>,
     /// Pages opened lately, newest first: what search shows before anything is typed.
     pub recent: Vec<String>,
+    /// A view's rows are on their way.
+    pub view_loading: bool,
     /// When to look whether the open page changed in Notion, and when to sync the sidebar.
     next_refresh: f64,
     next_sync: f64,
@@ -366,6 +370,7 @@ impl App {
             hover_nav: None,
             favorites: Vec::new(),
             recent: Vec::new(),
+            view_loading: false,
             next_refresh: 0.0,
             next_sync: 0.0,
             quiet_sync: false,
@@ -1173,7 +1178,7 @@ impl App {
         };
         self.items.push(item);
         if let Parent::Database(db) = &parent
-            && let Some(Body::Database { rows, columns }) =
+            && let Some(Body::Database { rows, columns, .. }) =
                 self.docs.get_mut(db).map(|d| &mut d.body)
         {
             rows.push(notion::Row {
@@ -1401,7 +1406,7 @@ impl App {
 
     /// Ticks a checkbox cell in the open database's table.
     pub fn toggle_cell(&mut self, row: &str, col_index: usize, now: f64) {
-        let Some(Body::Database { columns, rows }) = self.current_doc().map(|d| &d.body) else {
+        let Some(Body::Database { columns, rows, .. }) = self.current_doc().map(|d| &d.body) else {
             return;
         };
         let Some(col) = columns.get(col_index).cloned() else {
@@ -1428,7 +1433,7 @@ impl App {
             value.apply(cell, &col.options);
         }
         for doc in self.docs.values_mut() {
-            if let Body::Database { columns, rows } = &mut doc.body {
+            if let Body::Database { columns, rows, .. } = &mut doc.body {
                 let Some(ci) = columns
                     .iter()
                     .position(|c| c.name == col.name && c.kind == col.kind)
@@ -1709,6 +1714,41 @@ impl App {
         {
             p.cursor = (p.cursor() as isize + delta).rem_euclid(n as isize) as usize;
             p.cursor_for.clone_from(&p.query.text);
+        }
+    }
+
+    /// Shows one of the database's saved views: its layout, columns, and its own rows from
+    /// Notion, filtered and sorted as the view says.
+    pub fn select_view(&mut self, id: &str) {
+        self.menu = None;
+        let Some(db) = self.current.clone() else {
+            return;
+        };
+        let Some(Body::Database {
+            columns,
+            views,
+            source,
+            ..
+        }) = self.docs.get(&db).map(|d| &d.body)
+        else {
+            return;
+        };
+        let Some(view) = views.iter().find(|v| v.id == id).cloned() else {
+            return;
+        };
+        let (columns, source) = (columns.clone(), source.clone());
+        self.db.view = Some(id.to_owned());
+        self.db.sort = None;
+        if self.worker.is_some() && !source.is_empty() {
+            self.view_loading = true;
+            self.send(Job::QueryView {
+                db,
+                view: view.id,
+                source,
+                columns,
+                filter: view.filter,
+                sorts: view.sorts,
+            });
         }
     }
 
@@ -1999,6 +2039,22 @@ impl App {
                     self.say(format!("Couldn't add the comment: {e}"), now);
                 }
             },
+            Done::ViewRows { db, view, rows } => {
+                if self.db.view.as_deref() != Some(view.as_str()) {
+                    return;
+                }
+                self.view_loading = false;
+                match rows {
+                    Ok(new) => {
+                        if let Some(Body::Database { rows, .. }) =
+                            self.docs.get_mut(&db).map(|d| &mut d.body)
+                        {
+                            *rows = new;
+                        }
+                    }
+                    Err(e) => self.say(format!("Couldn't load the view: {e}"), now),
+                }
+            }
             Done::Image { url, bytes } => {
                 let loaded = match (bytes, &self.image_cache) {
                     (Ok(b), Some(cache)) => Ok(cache.load(b)),

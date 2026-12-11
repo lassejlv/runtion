@@ -3,7 +3,7 @@
 
 use crate::notion::{
     Atom, Block, BlockKind as K, Body, Cell, Column, Comment, Doc, Icon, Item, Kind, Parent, Row,
-    Run, Text, Tint,
+    Run, Text, Tint, View,
 };
 
 fn item(id: &str, kind: Kind, title: &str, icon: Option<&str>, parent: Parent) -> Item {
@@ -175,7 +175,12 @@ pub fn doc(id: &str) -> Option<Doc> {
             cover: None,
             title_prop: "Name".into(),
             schema: Vec::new(),
-            body: Body::Database { columns: roadmap_columns(), rows: roadmap_rows() },
+            body: Body::Database {
+                columns: roadmap_columns(),
+                rows: roadmap_rows(),
+                views: roadmap_views(),
+                source: "roadmap-source".into(),
+            },
             edited: String::new(),
         },
         "r1" | "r2" | "r3" | "r4" | "r5" => {
@@ -200,9 +205,39 @@ const STATUSES: [(&str, Tint); 3] = [
     ("Done", Tint::Green),
 ];
 
+/// The roadmap's saved views, as Notion would list them.
+fn roadmap_views() -> Vec<View> {
+    let view = |id: &str, name: &str, layout: &str| View {
+        id: id.into(),
+        name: name.into(),
+        layout: layout.into(),
+        filter: None,
+        sorts: None,
+        group: None,
+        shown: Vec::new(),
+        date: None,
+    };
+    vec![
+        view("v-all", "All projects", "table"),
+        View {
+            group: Some("status".into()),
+            ..view("v-board", "By status", "board")
+        },
+        View {
+            date: Some("due".into()),
+            ..view("v-calendar", "Calendar", "calendar")
+        },
+        view("v-gallery", "Gallery", "gallery"),
+        View {
+            shown: vec!["name".into(), "owner".into()],
+            ..view("v-list", "Owners", "list")
+        },
+    ]
+}
+
 fn roadmap_columns() -> Vec<Column> {
     let col = |name: &str, kind: &str| Column {
-        id: String::new(),
+        id: name.to_lowercase(),
         name: name.into(),
         kind: kind.into(),
         options: Vec::new(),

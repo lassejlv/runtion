@@ -18,6 +18,16 @@ pub enum Job {
         id: String,
         kind: Kind,
     },
+    /// The rows of a database's saved view: its data source queried with the view's filter
+    /// and sorts.
+    QueryView {
+        db: String,
+        view: String,
+        source: String,
+        columns: Vec<crate::notion::Column>,
+        filter: Option<serde_json::Value>,
+        sorts: Option<serde_json::Value>,
+    },
     /// Opens a page again if it changed in Notion since `edited`, quietly.
     Refresh {
         id: String,
@@ -171,6 +181,11 @@ pub enum Done {
     Comments {
         page: String,
         comments: Result<Vec<Comment>, String>,
+    },
+    ViewRows {
+        db: String,
+        view: String,
+        rows: Result<Vec<crate::notion::Row>, String>,
     },
     Commented {
         page: String,
@@ -449,6 +464,18 @@ impl Worker {
                         Err(e) => post(Done::SyncFailed(e)),
                     }
                 }
+                Job::QueryView {
+                    db,
+                    view,
+                    source,
+                    columns,
+                    filter,
+                    sorts,
+                } => post(Done::ViewRows {
+                    rows: client.view_rows(&source, &columns, filter.as_ref(), sorts.as_ref()),
+                    db,
+                    view,
+                }),
                 Job::Refresh { id, kind, edited } => {
                     let changed = client.edited_at(&id, kind).is_ok_and(|e| e != edited);
                     if changed && let Ok(doc) = client.open(&id, kind) {
@@ -627,6 +654,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         Job::Sync
         | Job::Open { .. }
         | Job::Refresh { .. }
+        | Job::QueryView { .. }
         | Job::Comments { .. }
         | Job::Image { .. } => None,
     }

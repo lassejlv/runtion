@@ -18,10 +18,14 @@ pub fn asset_name() -> Option<String> {
         ("linux", "aarch64") => "aarch64-unknown-linux-gnu",
         _ => return None,
     };
-    Some(format!(
-        "runtion-{target}{}",
-        if cfg!(windows) { ".exe" } else { "" }
-    ))
+    let suffix = if cfg!(windows) {
+        ".exe"
+    } else if cfg!(target_os = "macos") {
+        ".app.zip"
+    } else {
+        ""
+    };
+    Some(format!("runtion-{target}{suffix}"))
 }
 
 /// "v1.10.2" as (1, 10, 2). Anything after a "-" (a pre-release) is ignored.
@@ -138,9 +142,24 @@ pub fn install(release: &Release) -> Result<(), String> {
         return Err("The download didn't match its checksum, so it wasn't installed.".into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let installed = {
+        let bundle = exe
+            .ancestors()
+            .find(|p| p.extension().is_some_and(|e| e == "app"))
+            .ok_or("Runtion isn't running from its app bundle, so it can't update itself.")?;
+        replace_bundle(bundle, &bytes, true)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let installed = replace_binary(&exe, &bytes);
+    installed
+}
+
+#[cfg(not(target_os = "macos"))]
+fn replace_binary(exe: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let dir = exe.parent().ok_or("The app's folder couldn't be found.")?;
     let staged = dir.join(format!(".runtion-update-{}", std::process::id()));
-    std::fs::write(&staged, &bytes).map_err(|e| {
+    std::fs::write(&staged, bytes).map_err(|e| {
         format!("Couldn't write the update next to the app ({e}). Is its folder writable?")
     })?;
     #[cfg(unix)]
@@ -152,6 +171,68 @@ pub fn install(release: &Release) -> Result<(), String> {
         self_replace::self_replace(&staged).map_err(|e| format!("Couldn't replace the app: {e}"));
     let _ = std::fs::remove_file(&staged);
     swapped
+}
+
+/// macOS: unpacks the release's signed, notarized app next to the running one, checks its
+/// signature, and swaps the whole bundle, so the installed app stays sealed and Gatekeeper keeps
+/// trusting it. The running process carries on from the old files until it restarts.
+#[cfg(target_os = "macos")]
+pub fn replace_bundle(bundle: &std::path::Path, zip: &[u8], verify: bool) -> Result<(), String> {
+    use std::process::Command;
+    let parent = bundle
+        .parent()
+        .ok_or("The app's folder couldn't be found.")?;
+    let work = parent.join(format!(".runtion-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(|e| {
+        format!("Couldn't unpack the update next to the app ({e}). Is its folder writable?")
+    })?;
+    let cleanup = |r: Result<(), String>| {
+        let _ = std::fs::remove_dir_all(&work);
+        r
+    };
+    let archive = work.join("update.zip");
+    if let Err(e) = std::fs::write(&archive, zip) {
+        return cleanup(Err(format!("Couldn't write the update: {e}")));
+    }
+    let unpack = work.join("unpacked");
+    let ok = Command::new("/usr/bin/ditto")
+        .args(["-x", "-k"])
+        .arg(&archive)
+        .arg(&unpack)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        return cleanup(Err("Couldn't unpack the update.".into()));
+    }
+    let Some(new_app) = std::fs::read_dir(&unpack).ok().and_then(|d| {
+        d.flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "app"))
+    }) else {
+        return cleanup(Err("The update has no app in it.".into()));
+    };
+    if verify {
+        let signed = Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(&new_app)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !signed {
+            return cleanup(Err(
+                "The update's signature didn't check out, so it wasn't installed.".into(),
+            ));
+        }
+    }
+    let old = work.join("previous.app");
+    if let Err(e) = std::fs::rename(bundle, &old) {
+        return cleanup(Err(format!("Couldn't move the old app aside: {e}")));
+    }
+    if let Err(e) = std::fs::rename(&new_app, bundle) {
+        let _ = std::fs::rename(&old, bundle);
+        return cleanup(Err(format!("Couldn't put the new app in place: {e}")));
+    }
+    cleanup(Ok(()))
 }
 
 /// Whether this build updates itself: release builds, unless RUNTION_NO_UPDATE is set.
@@ -181,6 +262,49 @@ mod tests {
         assert!(checksum_matches(b"hello", sum));
         assert!(!checksum_matches(b"hello!", sum));
         assert!(!checksum_matches(b"hello", ""));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_whole_app_bundle_is_swapped() {
+        use std::process::Command;
+        let root = std::env::temp_dir().join(format!("runtion-bundle-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let make = |dir: &std::path::Path, version: &str| {
+            let macos = dir.join("Runtion.app/Contents/MacOS");
+            std::fs::create_dir_all(&macos).unwrap();
+            std::fs::write(macos.join("runtion"), version).unwrap();
+        };
+        make(&root.join("installed"), "old");
+        make(&root.join("release"), "new");
+        let zip = root.join("release.zip");
+        assert!(
+            Command::new("/usr/bin/ditto")
+                .args(["-c", "-k", "--keepParent"])
+                .arg(root.join("release/Runtion.app"))
+                .arg(&zip)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let bundle = root.join("installed/Runtion.app");
+        replace_bundle(&bundle, &std::fs::read(&zip).unwrap(), false)
+            .expect("the bundle is replaced");
+        assert_eq!(
+            std::fs::read_to_string(bundle.join("Contents/MacOS/runtion")).unwrap(),
+            "new"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(root.join("installed"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(
+            leftovers.len(),
+            1,
+            "only the new app is left: {leftovers:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

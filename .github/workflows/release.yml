@@ -1,16 +1,24 @@
 name: Release
 
-# Builds every platform when a release is published and attaches the downloads to it:
-# a ready-to-run archive per platform, plus the bare binary and its SHA-256 that the in-app
-# updater fetches. Run it by hand for an existing tag from the Actions tab.
+# Builds every platform when a release is published and attaches the downloads to it: a
+# ready-to-run archive per platform, plus what the in-app updater fetches (the bare binary on
+# Windows and Linux, the signed app ZIP on macOS) and its SHA-256. macOS builds are signed with
+# Developer ID, notarized and stapled, and also ship as a signed DMG.
+#
+# Run it by hand from the Actions tab to rebuild a release's downloads, or with "publish" off to
+# build any ref into workflow artifacts without touching a release.
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and upload to (for example v0.1.0)
+        description: Release tag to build (for example v0.1.0), or any ref when not publishing
         required: true
+      publish:
+        description: Upload to the release (off keeps the downloads as workflow artifacts)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -18,6 +26,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  PUBLISH: ${{ github.event_name == 'release' || inputs.publish }}
 
 jobs:
   build:
@@ -69,17 +78,49 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Version from the tag
+      - name: Version
         run: |
-          version="${TAG#v}"
-          perl -0pi -e "s/^version = \".*?\"/version = \"$version\"/m" Cargo.toml
-          grep -m1 '^version' Cargo.toml
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            version="${TAG#v}"
+            perl -0pi -e "s/^version = \".*?\"/version = \"$version\"/m" Cargo.toml
+          else
+            version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Building $version"
 
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package
+      - name: Test the macOS updater's bundle swap
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: cargo test --target ${{ matrix.target }} updater::
+
+      - name: Apple signing credentials
+        if: runner.os == 'macOS'
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: packaging/macos-signing-setup.sh
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_REQUIRE_SIGNING: '1'
+        run: packaging/macos-package.sh ${{ matrix.target }} "$VERSION" dist
+
+      - name: Remove Apple signing credentials
+        if: always() && runner.os == 'macOS' && env.APPLE_SIGNING_DIR != ''
+        run: |
+          security delete-keychain "$APPLE_SIGNING_DIR/signing.keychain-db" || true
+          rm -rf "$APPLE_SIGNING_DIR"
+
+      - name: Package (Windows, Linux)
+        if: runner.os != 'macOS'
         run: |
           t=${{ matrix.target }}
           mkdir -p dist
@@ -91,22 +132,6 @@ jobs:
               cp "$exe" README.md "pkg/Runtion/"
               (cd pkg && 7z a -tzip "../dist/Runtion-$VERSION-$t.zip" Runtion >/dev/null)
               (cd dist && sha256sum "runtion-$t.exe" > "runtion-$t.exe.sha256")
-              ;;
-            *apple*)
-              bin=target/$t/release/runtion
-              cp "$bin" "dist/runtion-$t"
-              app=pkg/Runtion.app
-              mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-              cp "$bin" "$app/Contents/MacOS/runtion"
-              sed "s/VERSION/$VERSION/g" packaging/Info.plist > "$app/Contents/Info.plist"
-              mkdir -p Runtion.iconset
-              for s in 16 32 128 256 512; do
-                sips -z $s $s packaging/icon.png --out "Runtion.iconset/icon_${s}x${s}.png" >/dev/null
-                sips -z $((s*2)) $((s*2)) packaging/icon.png --out "Runtion.iconset/icon_${s}x${s}@2x.png" >/dev/null
-              done
-              iconutil -c icns Runtion.iconset -o "$app/Contents/Resources/Runtion.icns"
-              ditto -c -k --keepParent "$app" "dist/Runtion-$VERSION-$t.zip"
-              (cd dist && shasum -a 256 "runtion-$t" > "runtion-$t.sha256")
               ;;
             *)
               bin=target/$t/release/runtion
@@ -121,6 +146,15 @@ jobs:
           ls -la dist
 
       - name: Upload to the release
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Keep as workflow artifacts
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtion-${{ matrix.target }}
+          path: dist/*
+          retention-days: 7

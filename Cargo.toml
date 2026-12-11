@@ -14,7 +14,6 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "3354f4eaa099ed11f
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-self-replace = "1"
 
 # TLS: the system's own on macOS and Windows (Secure Transport, SChannel), rustls elsewhere.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
@@ -22,6 +21,9 @@ ureq = { version = "3", default-features = false, features = ["json", "gzip", "n
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
 ureq = { version = "3", features = ["json"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+self-replace = "1"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

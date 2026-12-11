@@ -807,6 +807,19 @@ fn move_to_puts_a_page_inside_another() {
 }
 
 #[test]
+fn the_workspace_row_opens_a_switcher_that_adds_one() {
+    let mut rt = runtime();
+    assert!(
+        rt.find("workspace").is_some(),
+        "the workspace tile heads the sidebar"
+    );
+    tap(&mut rt, "workspace");
+    assert_eq!(rt.state.menu, Some(MenuAt::Workspace));
+    tap(&mut rt, "ws-add");
+    assert!(rt.state.connect.is_some(), "adding one opens Connect");
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1200,6 +1213,8 @@ fn live_writes_round_trip() {
     use notion::{Client, NewBlock};
     let token = App::token().expect("NOTION_TOKEN");
     let c = Client::new(token);
+    let me = c.me().expect("the token says whose it is");
+    assert!(!me.workspace_id.is_empty() && !me.workspace_name.is_empty());
     let items = c.workspace().expect("the workspace loads");
     let host = items
         .iter()

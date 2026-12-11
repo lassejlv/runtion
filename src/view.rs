@@ -283,14 +283,17 @@ pub fn page_icon(ic: &PageIcon, kind: Kind, size: f32, look: &Look) -> El {
 
 fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     let k = &look.k;
-    let mut sb = Sidebar::new().label("Pages").header(
-        SidebarRow::new("Search")
-            .icon(&icons::SEARCH)
-            .detail(shortcut("K"))
-            .on_select(|s: &mut App, tx: &mut Tx| s.open_palette(tx))
-            .build(k)
-            .key("nav-search"),
-    );
+    let mut sb = Sidebar::new()
+        .label("Pages")
+        .header(workspace_switcher(s, look, layer))
+        .header(
+            SidebarRow::new("Search")
+                .icon(&icons::SEARCH)
+                .detail(shortcut("K"))
+                .on_select(|s: &mut App, tx: &mut Tx| s.open_palette(tx))
+                .build(k)
+                .key("nav-search"),
+        );
     match &s.sync {
         Sync::Loading if s.items.is_empty() => {
             sb = sb.child(
@@ -495,24 +498,15 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     s.follow_link("https://www.notion.so", tx)
                 }),
         );
-    let menu = match (&s.sync, s.token_source) {
-        (Sync::Demo, _) => menu.item(
+    let menu = if s.sync == Sync::Demo {
+        menu.item(
             MenuItem::new("Connect Notion…")
                 .key("menu-connect")
                 .icon(&icons::LINK)
                 .on_select_tx(|s: &mut App, tx: &mut Tx| s.open_connect(tx)),
-        ),
-        (_, Some(crate::TokenSource::Vault)) => menu.separator().item(
-            MenuItem::new("Disconnect Notion")
-                .key("menu-disconnect")
-                .description(format!(
-                    "Removes the token from {}",
-                    crate::secret::vault_name()
-                ))
-                .danger(true)
-                .on_select_tx(|s: &mut App, tx: &mut Tx| s.disconnect(tx.clock())),
-        ),
-        _ => menu,
+        )
+    } else {
+        menu
     };
     let menu = menu.build(k, layer);
     footer = footer.child(menu);
@@ -591,6 +585,91 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     .danger(true)
                     .on_select(move |s: &mut App| s.ask_trash(&d)),
             );
+    }
+    menu.build(k, layer)
+}
+
+/// A workspace's tile: its initial on a rounded square, as Notion draws it.
+fn workspace_tile(name: &str, look: &Look) -> El {
+    let initial = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .unwrap_or('N')
+        .to_uppercase()
+        .to_string();
+    row()
+        .size(20.0, 20.0)
+        .radius(5.0)
+        .center()
+        .fill(look.fg(if look.dark { 0.14 } else { 0.10 }))
+        .child(
+            text(initial)
+                .font(look.k.ty.text_xsmall_medium)
+                .color(look.text()),
+        )
+        .a11y_hidden()
+}
+
+/// The top of the sidebar: the workspace showing, as its tile and name, opening a menu to
+/// switch to another connected workspace, add one, or disconnect this one.
+fn workspace_switcher(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
+    let k = &look.k;
+    let name = s.workspace_name();
+    let open = s.menu == Some(MenuAt::Workspace);
+    let trigger = SidebarRow::new(name.clone())
+        .avatar(workspace_tile(&name, look))
+        .title_style(k.ty.ui_medium)
+        .trailing(icon(&icons::CHEVRON_DOWN, 14.0).color(look.faint()))
+        .on_select(move |s: &mut App, _: &mut Tx| {
+            s.menu = if open { None } else { Some(MenuAt::Workspace) }
+        })
+        .build(k)
+        .key("workspace");
+    let mut menu = Menu::new("workspace-menu")
+        .label("Workspaces")
+        .trigger(trigger)
+        .open(open)
+        .placement(Placement::BottomStart)
+        .min_width(240.0)
+        .on_close(|s: &mut App| s.menu = None);
+    if open {
+        let live = s.sync != Sync::Demo;
+        for (id, ws) in &s.workspaces {
+            let target = id.clone();
+            menu = menu.item(
+                MenuItem::new(ws.clone())
+                    .key(format!("ws-{id}"))
+                    .checked(live && s.workspace.as_deref() == Some(id.as_str()))
+                    .on_select_tx(move |s: &mut App, tx: &mut Tx| {
+                        s.switch_workspace(&target, tx.clock())
+                    }),
+            );
+        }
+        if !s.workspaces.is_empty() {
+            menu = menu.separator();
+        }
+        menu = menu.item(
+            MenuItem::new(if live || !s.workspaces.is_empty() {
+                "Add a workspace…"
+            } else {
+                "Connect Notion…"
+            })
+            .key("ws-add")
+            .icon(&icons::PLUS)
+            .on_select_tx(|s: &mut App, tx: &mut Tx| s.open_connect(tx)),
+        );
+        if live && s.token_source == Some(crate::TokenSource::Vault) {
+            menu = menu.item(
+                MenuItem::new(format!("Disconnect {name}"))
+                    .key("menu-disconnect")
+                    .description(format!(
+                        "Removes its token from {}",
+                        crate::secret::vault_name()
+                    ))
+                    .danger(true)
+                    .on_select_tx(|s: &mut App, tx: &mut Tx| s.disconnect(tx.clock())),
+            );
+        }
     }
     menu.build(k, layer)
 }

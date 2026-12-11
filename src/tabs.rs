@@ -212,6 +212,14 @@ impl App {
         let _ = now;
     }
 
+    /// Where the tabs are kept: per workspace, as page ids differ.
+    fn tabs_keys(&self) -> (String, String) {
+        match &self.workspace {
+            Some(ws) => (format!("tabs:{ws}"), format!("tab:{ws}")),
+            None => ("tabs".into(), "tab".into()),
+        }
+    }
+
     /// The tabs' pages and which one is showing, for the next launch.
     pub fn save_tabs(&mut self) {
         let pages: Vec<String> = self
@@ -227,16 +235,18 @@ impl App {
                 }
             })
             .collect();
-        let _ = self.prefs.set("tabs", &pages);
-        let _ = self.prefs.set("tab", &self.tabs.active);
+        let (key, at) = self.tabs_keys();
+        let _ = self.prefs.set(&key, &pages);
+        let _ = self.prefs.set(&at, &self.tabs.active);
     }
 
     /// The tabs the last session left, keeping the pages that still exist. False when there
     /// are none to bring back.
     pub fn restore_tabs(&mut self) -> bool {
+        let (key, at) = self.tabs_keys();
         let pages: Vec<String> = self
             .prefs
-            .get::<Vec<String>>("tabs")
+            .get::<Vec<String>>(&key)
             .unwrap_or_default()
             .into_iter()
             .filter(|p| self.item(p).is_some())
@@ -246,7 +256,7 @@ impl App {
         }
         let active = self
             .prefs
-            .get::<usize>("tab")
+            .get::<usize>(&at)
             .unwrap_or(0)
             .min(pages.len() - 1);
         let mut tabs = Tabs::default();

@@ -1200,21 +1200,24 @@ impl Client {
 
     /// The first name of the person who added the integration, when Notion says.
     /// Checks the token with Notion, and returns the first name of whoever added the integration.
-    pub fn validate(&self) -> Result<Option<String>, String> {
+    /// Who the token belongs to: the person who connected it and their workspace.
+    pub fn me(&self) -> Result<Me, String> {
         let v = self.send("GET", "users/me", None)?;
-        Ok(v["bot"]["owner"]["user"]["name"]
-            .as_str()
-            .or_else(|| v["name"].as_str())
-            .and_then(|n| n.split_whitespace().next())
-            .map(str::to_owned))
-    }
-
-    pub fn owner_first_name(&self) -> Option<String> {
-        let v = self.send("GET", "users/me", None).ok()?;
-        let name = v["bot"]["owner"]["user"]["name"]
-            .as_str()
-            .or_else(|| v["name"].as_str())?;
-        name.split_whitespace().next().map(str::to_owned)
+        Ok(Me {
+            first_name: v["bot"]["owner"]["user"]["name"]
+                .as_str()
+                .or_else(|| v["name"].as_str())
+                .and_then(|n| n.split_whitespace().next())
+                .map(str::to_owned),
+            workspace_id: v["bot"]["workspace_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            workspace_name: v["bot"]["workspace_name"]
+                .as_str()
+                .unwrap_or("Notion")
+                .to_owned(),
+        })
     }
 
     fn children(&self, id: &str, depth: u8) -> Result<Vec<Block>, String> {
@@ -1691,6 +1694,14 @@ fn comment_author(c: &Value) -> String {
         .as_str()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The token's owner and workspace, from `users/me`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Me {
+    pub first_name: Option<String>,
+    pub workspace_id: String,
+    pub workspace_name: String,
 }
 
 /// Where a new block goes among its parent's children.

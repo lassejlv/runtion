@@ -132,6 +132,7 @@ pub enum Done {
     Synced {
         items: Vec<Item>,
         name: Option<String>,
+        me: Option<crate::notion::Me>,
     },
     SyncFailed(String),
     Opened {
@@ -407,9 +408,10 @@ impl Worker {
                     }
                     match client.workspace() {
                         Ok(items) => {
-                            let name = client.owner_first_name();
+                            let me = client.me().ok();
+                            let name = me.as_ref().and_then(|m| m.first_name.clone());
                             cache::save_items(&token, &items, &name);
-                            post(Done::Synced { items, name });
+                            post(Done::Synced { items, name, me });
                         }
                         Err(e) => post(Done::SyncFailed(e)),
                     }

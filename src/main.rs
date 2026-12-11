@@ -126,6 +126,8 @@ pub enum MenuAt {
     Icon,
     /// A comment's Edit and Delete menu.
     Comment(String),
+    /// The workspace switcher at the top of the sidebar.
+    Workspace,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -215,7 +217,7 @@ pub enum TokenSource {
 
 /// What checking a pasted token found: the token and the owner's first name, a note when the
 /// vault refused it (the app still connects for this session), or why Notion said no.
-type Checked = Result<(String, Option<String>, Option<String>), String>;
+type Checked = Result<(String, notion::Me, Option<String>), String>;
 
 pub struct Trashed {
     pub id: String,
@@ -257,6 +259,12 @@ pub struct App {
     pub hover_nav: Option<String>,
     /// Pages pinned to the top of the sidebar.
     pub favorites: Vec<String>,
+    /// The workspaces connected on this computer, each with its token in the vault: id and name.
+    pub workspaces: Vec<(String, String)>,
+    /// The one showing.
+    pub workspace: Option<String>,
+    /// A token saved before workspaces had their own vault entries, moved to its own on sync.
+    legacy_token: Option<String>,
     /// Undo and redo across the page's blocks.
     pub history: undo::History,
     /// How many times the view has run: the steps one input records undo together.
@@ -344,6 +352,9 @@ impl App {
             hover_tab: None,
             hover_nav: None,
             favorites: Vec::new(),
+            workspaces: Vec::new(),
+            workspace: None,
+            legacy_token: None,
             history: undo::History::default(),
             view_runs: std::cell::Cell::new(0),
             drag: None,
@@ -400,7 +411,15 @@ impl App {
     /// The window's first state: settings from the last session, and the demo workspace until
     /// `setup` finds a token and starts syncing.
     fn launch() -> App {
-        let prefs = Prefs::open(PREFS_ID);
+        // Scenes, snapshots and scripts start from nothing, so every render is the same and none
+        // of them touch the settings a real session keeps.
+        let rendering =
+            std::env::args().any(|a| matches!(a.as_str(), "--snap" | "--scene" | "--script"));
+        let prefs = if rendering {
+            Prefs::memory()
+        } else {
+            Prefs::open(PREFS_ID)
+        };
         let mut s = App::demo();
         s.translucent = prefs.get("translucent").unwrap_or(true);
         s.auto_update = prefs.get("auto_update").unwrap_or(true);
@@ -408,6 +427,8 @@ impl App {
             s.sidebar = PaneState::new(w).range(200.0, 420.0);
         }
         s.favorites = prefs.get("favorites").unwrap_or_default();
+        s.workspaces = prefs.get("workspaces").unwrap_or_default();
+        s.workspace = prefs.get("workspace");
         s.prefs = prefs;
         s
     }
@@ -714,9 +735,9 @@ impl App {
         c.error = None;
         let (out, waker) = (std::sync::Arc::clone(&self.checked), self.waker.clone());
         let _ = std::thread::Builder::new().name("runtion-connect".into()).spawn(move || {
-            let result = notion::Client::new(token.clone()).validate().map(|name| {
-                let note = secret::save(&token).err().map(|e| format!("Connected, but {} didn't keep the token ({e}), so you'll paste it again next time.", secret::vault_name()));
-                (token, name, note)
+            let result = notion::Client::new(token.clone()).me().map(|me| {
+                let note = secret::save_for(&me.workspace_id, &token).err().map(|e| format!("Connected, but {} didn't keep the token ({e}), so you'll paste it again next time.", secret::vault_name()));
+                (token, me, note)
             });
             out.lock().expect("connect results").push(result);
             if let Some(w) = waker {
@@ -746,12 +767,83 @@ impl App {
         self.first_name = None;
         self.editing = None;
         self.title_edit = None;
+        self.tabs = tabs::Tabs::default();
+        self.history.clear();
+    }
+
+    /// Keeps a workspace in the list on this computer, with its name as Notion has it now.
+    fn remember_workspace(&mut self, me: &notion::Me) {
+        if me.workspace_id.is_empty() {
+            return;
+        }
+        match self.workspaces.iter_mut().find(|w| w.0 == me.workspace_id) {
+            Some(w) => w.1.clone_from(&me.workspace_name),
+            None => self
+                .workspaces
+                .push((me.workspace_id.clone(), me.workspace_name.clone())),
+        }
+        let _ = self.prefs.set("workspaces", &self.workspaces);
+    }
+
+    fn set_workspace(&mut self, ws: Option<String>) {
+        self.workspace = ws;
+        let _ = self.prefs.set("workspace", &self.workspace);
+    }
+
+    /// The name the sidebar's workspace row shows.
+    pub fn workspace_name(&self) -> String {
+        if self.sync == Sync::Demo {
+            return "Demo workspace".into();
+        }
+        self.workspace
+            .as_ref()
+            .and_then(|ws| self.workspaces.iter().find(|w| &w.0 == ws))
+            .map_or_else(|| "Notion".into(), |w| w.1.clone())
+    }
+
+    /// Shows another connected workspace, with its own token from the vault.
+    pub fn switch_workspace(&mut self, ws: &str, now: f64) {
+        self.menu = None;
+        if self.workspace.as_deref() == Some(ws) && self.sync != Sync::Demo {
+            return;
+        }
+        let Some(token) = secret::load_for(ws) else {
+            self.say(
+                format!(
+                    "{} no longer has this workspace's token. Add it again.",
+                    secret::vault_name()
+                ),
+                now,
+            );
+            return;
+        };
+        self.commit_edit();
+        self.commit_title();
+        self.set_workspace(Some(ws.to_owned()));
+        self.go_live(token, TokenSource::Vault);
     }
 
     /// Forgets the saved token and goes back to the demo workspace.
     pub fn disconnect(&mut self, now: f64) {
         self.menu = None;
-        if let Err(e) = secret::forget() {
+        let gone = self.workspace.take();
+        let forgot = match &gone {
+            Some(ws) => secret::forget_for(ws).and_then(|()| secret::forget()),
+            None => secret::forget(),
+        };
+        if let Some(ws) = &gone {
+            self.workspaces.retain(|w| &w.0 != ws);
+            let _ = self.prefs.set("workspaces", &self.workspaces);
+        }
+        self.set_workspace(None);
+        if forgot.is_ok()
+            && let Some(next) = self.workspaces.first().map(|w| w.0.clone())
+        {
+            self.switch_workspace(&next, now);
+            self.say("Disconnected. Its token is gone from this computer.", now);
+            return;
+        }
+        if let Err(e) = forgot {
             self.say(
                 format!(
                     "Couldn't remove the token from {}: {e}",
@@ -1660,7 +1752,16 @@ impl App {
                     self.want_images(&id);
                 }
             }
-            Done::Synced { items, name } => {
+            Done::Synced { items, name, me } => {
+                if let Some(me) = &me {
+                    self.remember_workspace(me);
+                    if let Some(token) = self.legacy_token.take()
+                        && secret::save_for(&me.workspace_id, &token).is_ok()
+                    {
+                        let _ = secret::forget();
+                        self.set_workspace(Some(me.workspace_id.clone()));
+                    }
+                }
                 self.sync = Sync::Ready;
                 self.offline = false;
                 let locals: Vec<Item> = self
@@ -1894,7 +1995,13 @@ fn setup(s: &mut App, waker: rune::Waker) {
     }
     if let Some(token) = App::token() {
         s.go_live(token, TokenSource::Env);
+        return;
+    }
+    let saved = s.workspace.clone().and_then(|ws| secret::load_for(&ws));
+    if let Some(token) = saved {
+        s.go_live(token, TokenSource::Vault);
     } else if let Some(token) = secret::load() {
+        s.legacy_token = Some(token.clone());
         s.go_live(token, TokenSource::Vault);
     }
 }
@@ -1920,11 +2027,13 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     for result in checked {
         changed = true;
         match result {
-            Ok((token, name, note)) => {
+            Ok((token, me, note)) => {
                 s.connect = None;
+                s.remember_workspace(&me);
+                s.set_workspace(Some(me.workspace_id.clone()));
                 s.go_live(token, TokenSource::Vault);
-                if name.is_some() {
-                    s.first_name = name;
+                if me.first_name.is_some() {
+                    s.first_name = me.first_name;
                 }
                 if let Some(n) = note {
                     s.say(n, now);

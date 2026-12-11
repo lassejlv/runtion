@@ -17,6 +17,7 @@ The screenshots are the built-in demo workspace, rendered by the app itself (`--
 
 ## What it does
 
+- **Workspaces.** The sidebar's top row shows the workspace's tile and name, and switches between every workspace you've connected, each with its own token in the vault.
 - **Tabs.** Each tab keeps its own page and back/forward history; the tab bar's + starts a new page in a new tab, Ctrl/⌘-click opens a page in one, and the tabs come back next launch.
 - **Your workspace in a sidebar.** Every page and database the integration can see, nested as in Notion, with the page you're on opened down to. Favorites at the top, and a hover ⋯ on each page to move it into another page, rename it or trash it.
 - **Pages as Notion draws them.** Headings, paragraphs with bold, italic, code, colours and links, bulleted, numbered and to-do lists, toggles and toggle headings, quotes, callouts, code blocks with Copy, tables, columns, dividers, images and covers, synced blocks, tables of contents, breadcrumbs, links to sub-pages, databases and other pages, and bookmarks, files and embeds as links.

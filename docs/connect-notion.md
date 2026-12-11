@@ -31,7 +31,9 @@ Open Runtion and choose **Connect Notion** at the bottom of the sidebar (or in t
 
 ![Connecting Notion](images/connect-light.png)
 
-**Disconnect Notion** in the account menu removes the secret from the vault and goes back to the demo workspace.
+## More than one workspace
+
+The top of the sidebar shows the workspace you're in, as its tile and name. Click it to switch to another connected workspace, or choose **Add a workspace…** and paste that workspace's integration secret. Each workspace keeps its own secret in the vault, and its own tabs. **Disconnect** in the same menu removes that workspace's secret from the vault and shows the next one, or the demo workspace when it was the last.
 
 ### Or use an environment variable
 

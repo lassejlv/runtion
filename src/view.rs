@@ -262,7 +262,13 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .current
         .as_deref()
         .is_some_and(|c| s.kind_of(c) == Kind::Page);
-    if can_comment {
+    if s.peek.is_some() {
+        split = split.inspector(
+            &s.peek_pane,
+            |s: &mut App| &mut s.peek_pane,
+            peek_pane(s, &look, &mut layer),
+        );
+    } else if can_comment {
         split = split.inspector(
             &s.comments_pane,
             |s: &mut App| &mut s.comments_pane,
@@ -1487,6 +1493,150 @@ fn comment_row(s: &App, c: &crate::notion::Comment, look: &Look, layer: &mut Vec
                 tx.live_only();
             }
         })
+}
+
+/// A database row open beside its database, as Notion's side peek: a compact title, its
+/// properties on one value column (each editable in place), its text, and a way to open it
+/// as a full page.
+fn peek_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
+    let k = &look.k;
+    let Some(id) = s.peek.clone() else {
+        return el();
+    };
+    let doc = s.docs.get(&id);
+    let open_id = id.clone();
+    let bar = row()
+        .key("peek-bar")
+        .w_full()
+        .h(48.0)
+        .px(12.0)
+        .gap(4.0)
+        .center_y()
+        .child(
+            IconButton::new(&icons::X)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Close peek")
+                .on_press(|s: &mut App| s.close_peek())
+                .build(k)
+                .key("peek-close"),
+        )
+        .child(spacer())
+        .child(
+            Button::new("Open as page")
+                .variant(ButtonVariant::Ghost)
+                .icon(&icons::EXTERNAL_LINK)
+                .on_press(move |s: &mut App| {
+                    s.peek = None;
+                    s.open_row(&open_id);
+                })
+                .build(k)
+                .key("peek-open"),
+        );
+    let mut body = col().key("peek-body").w_full().px(20.0).pb(24.0).gap(14.0);
+    let Some(d) = doc else {
+        return col()
+            .key("peek")
+            .w_full()
+            .h_full()
+            .child(bar)
+            .child(body.child(Skeleton::new().lines(5).build(k)));
+    };
+    let title = if d.title.trim().is_empty() {
+        "Untitled".to_owned()
+    } else {
+        d.title.clone()
+    };
+    body = body.child(
+        text(title)
+            .key("peek-title")
+            .font(look.style(20.0, 28.0, 500.0))
+            .color(look.fg(1.0))
+            .wrap(),
+    );
+    if let Body::Page { props, blocks } = &d.body {
+        let mut list = col().key("peek-props").w_full().gap(2.0);
+        for (name, value) in props {
+            let column = d.schema.iter().find(|c| &c.name == name).or_else(|| {
+                match s.current_doc().map(|c| &c.body) {
+                    Some(Body::Database { columns, .. }) => {
+                        columns.iter().find(|c| &c.name == name)
+                    }
+                    _ => None,
+                }
+            });
+            list = list.child(
+                row()
+                    .key(format!("peek-prop-{name}"))
+                    .w_full()
+                    .h(32.0)
+                    .gap(12.0)
+                    .center_y()
+                    .child(
+                        text(name.clone())
+                            .font(look.style(13.0, 18.0, 400.0))
+                            .color(look.muted())
+                            .truncate()
+                            .w(120.0)
+                            .shrink_by(0.0),
+                    )
+                    .child(
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .h_full()
+                            .center_y()
+                            .clip_rounded(0.0)
+                            .child(crate::blocks::prop_value(
+                                s,
+                                Some(&id),
+                                name,
+                                value,
+                                column,
+                                look,
+                                layer,
+                            )),
+                    ),
+            );
+        }
+        body = body.child(list);
+        let lines: Vec<El> = blocks
+            .iter()
+            .filter_map(|b| b.kind.text())
+            .filter(|t| !t.is_empty())
+            .take(40)
+            .map(|t| {
+                crate::blocks::rich_text(t, look.style(14.0, 22.0, 400.0), look.text(), look)
+                    .selectable(true)
+            })
+            .collect();
+        if !lines.is_empty() {
+            body = body.child(
+                col()
+                    .key("peek-text")
+                    .w_full()
+                    .gap(6.0)
+                    .pt(12.0)
+                    .border_sides([1.0, 0.0, 0.0, 0.0], look.line())
+                    .children(lines),
+            );
+        }
+    }
+    col()
+        .key("peek")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(bar)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(body)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                }),
+        )
 }
 
 fn connect_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {

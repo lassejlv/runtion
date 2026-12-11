@@ -63,7 +63,7 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                             .min_w(0.0)
                             .h_full()
                             .center_y()
-                            .child(prop_value(s, name, value, column, look, layer)),
+                            .child(prop_value(s, None, name, value, column, look, layer)),
                     ),
             );
         }
@@ -620,10 +620,11 @@ fn header(s: &App, d: &Doc, kind: Kind, look: &Look, layer: &mut Vec<El>) -> El 
     })
 }
 
-/// A row page's property value, changeable in place when Notion allows it: a tick, a menu of
-/// choices, or a field to type in.
-fn prop_value(
+/// A property value, changeable in place when Notion allows it: a tick, a menu of choices, or
+/// a field to type in. `page` is the row it belongs to, `None` for the open page.
+pub fn prop_value(
     s: &App,
+    page: Option<&str>,
     name: &str,
     value: &crate::notion::Cell,
     column: Option<&Column>,
@@ -635,6 +636,11 @@ fn prop_value(
     };
     let shown = cell(value, look);
     let n = name.to_owned();
+    let target = page.map(str::to_owned);
+    let menu_at = match page {
+        None => MenuAt::Prop(name.to_owned()),
+        Some(p) => MenuAt::Cell(p.to_owned(), name.to_owned()),
+    };
     match col.kind.as_str() {
         "checkbox" => {
             let on = value.check.unwrap_or(false);
@@ -652,12 +658,12 @@ fn prop_value(
                 .label(name.to_owned())
                 .child(shown)
                 .on_press(move |s: &mut App, tx: &mut Tx| {
-                    s.set_prop(&n, PropValue::Check(!on), tx.clock())
+                    s.set_prop_on(target.as_deref(), &n, PropValue::Check(!on), tx.clock())
                 })
         }
         "select" | "status" | "multi_select" => {
-            let open = s.menu == Some(MenuAt::Prop(name.to_owned()));
-            let m = n.clone();
+            let open = s.menu.as_ref() == Some(&menu_at);
+            let m = menu_at.clone();
             let trigger = row()
                 .key(format!("choose-{name}"))
                 .h(28.0)
@@ -678,24 +684,22 @@ fn prop_value(
                     }
                 ))
                 .child(shown)
-                .on_press(move |s: &mut App| {
-                    s.menu = if open {
-                        None
-                    } else {
-                        Some(MenuAt::Prop(m.clone()))
-                    }
-                });
+                .on_press(move |s: &mut App| s.menu = if open { None } else { Some(m.clone()) });
             let multi = col.kind == "multi_select";
-            let mut menu = Menu::new(format!("prop-menu-{name}"))
-                .label(name.to_owned())
-                .trigger(trigger)
-                .open(open)
-                .placement(Placement::BottomStart)
-                .min_width(200.0)
-                .on_close(|s: &mut App| s.menu = None);
+            let mut menu = Menu::new(match page {
+                None => format!("prop-menu-{name}"),
+                Some(p) => format!("prop-menu-{p}-{name}"),
+            })
+            .label(name.to_owned())
+            .trigger(trigger)
+            .open(open)
+            .placement(Placement::BottomStart)
+            .min_width(200.0)
+            .on_close(|s: &mut App| s.menu = None);
             for (opt, tint) in &col.options {
                 let chosen = value.chosen.contains(opt);
-                let (n, o, current) = (n.clone(), opt.clone(), value.chosen.clone());
+                let (n, o, current, t) =
+                    (n.clone(), opt.clone(), value.chosen.clone(), target.clone());
                 let dot = row()
                     .size(10.0, 10.0)
                     .radius(5.0)
@@ -717,12 +721,12 @@ fn prop_value(
                             } else {
                                 PropValue::Choose(Some(o.clone()))
                             };
-                            s.set_prop(&n, v, tx.clock());
+                            s.set_prop_on(t.as_deref(), &n, v, tx.clock());
                         }),
                 );
             }
             if !value.chosen.is_empty() && col.kind != "status" {
-                let n = n.clone();
+                let (n, t) = (n.clone(), target.clone());
                 menu = menu
                     .separator()
                     .item(MenuItem::new("Clear").key("opt-clear").on_select_tx(
@@ -732,14 +736,19 @@ fn prop_value(
                             } else {
                                 PropValue::Choose(None)
                             };
-                            s.set_prop(&n, v, tx.clock());
+                            s.set_prop_on(t.as_deref(), &n, v, tx.clock());
                         },
                     ));
             }
             menu.build(&look.k, layer)
         }
         _ => {
-            if let Some((_, edit)) = s.prop_edit.as_ref().filter(|(p, _)| p == name) {
+            if let Some(edit) = s
+                .prop_edit
+                .as_ref()
+                .filter(|e| e.name == name && e.page.as_deref() == page)
+                .map(|e| &e.edit)
+            {
                 let hint = match col.kind.as_str() {
                     "date" => "YYYY-MM-DD",
                     "number" => "A number",
@@ -753,7 +762,7 @@ fn prop_value(
                     .caret(look.fg(1.0), look.fg(0.18))
                     .placeholder(hint, look.faint())
                     .label(name.to_owned())
-                    .on_edit_opt(|s: &mut App| s.prop_edit.as_mut().map(|(_, e)| e))
+                    .on_edit_opt(|s: &mut App| s.prop_edit.as_mut().map(|e| &mut e.edit))
                     .on_submit(|s: &mut App, tx: &mut Tx| s.commit_prop_edit(tx.clock()))
                     .on_escape(|s: &mut App, _: &mut Tx| s.prop_edit = None);
             }
@@ -771,7 +780,9 @@ fn prop_value(
                 .role("button")
                 .label(format!("Edit {name}"))
                 .child(shown)
-                .on_press(move |s: &mut App, tx: &mut Tx| s.start_prop_edit(&n, tx))
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.start_prop_edit(target.as_deref(), &n, tx)
+                })
         }
     }
 }

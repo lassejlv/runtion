@@ -942,6 +942,72 @@ fn calendar_gallery_and_list_views_lay_rows_out() {
     assert!(rt.find("db-list/item-r1").is_some());
 }
 
+fn roadmap_cell(rt: &Runtime<App>, row: &str, col: usize) -> notion::Cell {
+    match rt.state.docs.get("roadmap").map(|d| &d.body) {
+        Some(notion::Body::Database { rows, .. }) => rows
+            .iter()
+            .find(|r| r.id == row)
+            .and_then(|r| r.cells.get(col))
+            .cloned()
+            .expect("the cell"),
+        _ => panic!("the roadmap is open"),
+    }
+}
+
+#[test]
+fn table_cells_edit_in_place() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "row-r4/c2/edit-Owner");
+    assert!(
+        rt.state
+            .prop_edit
+            .as_ref()
+            .is_some_and(|e| e.page.as_deref() == Some("r4"))
+    );
+    rt.paste("Maja");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(roadmap_cell(&rt, "r4", 2).text, "Maja");
+    assert_eq!(
+        rt.state.current.as_deref(),
+        Some("roadmap"),
+        "the row didn't open"
+    );
+    tap(
+        &mut rt,
+        "row-r4/c1/prop-menu-r4-Status-trigger/choose-Status",
+    );
+    assert_eq!(
+        rt.state.menu,
+        Some(MenuAt::Cell("r4".into(), "Status".into()))
+    );
+    tap(&mut rt, "opt-Done");
+    assert_eq!(roadmap_cell(&rt, "r4", 1).text, "Done");
+}
+
+#[test]
+fn a_row_opens_in_the_side_peek() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    hover(&mut rt, "row-r2");
+    tap(&mut rt, "row-r2/c0/peek");
+    assert_eq!(rt.state.peek.as_deref(), Some("r2"));
+    assert_eq!(
+        rt.state.current.as_deref(),
+        Some("roadmap"),
+        "the database stays open"
+    );
+    assert!(rt.find("peek-title").is_some());
+    assert!(
+        rt.find("peek-prop-Status").is_some(),
+        "its properties, editable"
+    );
+    tap(&mut rt, "peek-open");
+    assert_eq!(rt.state.current.as_deref(), Some("r2"));
+    assert!(rt.state.peek.is_none());
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();

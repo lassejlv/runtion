@@ -102,6 +102,14 @@ impl Palette {
     }
 }
 
+/// A property being typed into: on which page (`None`: the open one), which property, and
+/// the draft.
+pub struct PropEdit {
+    pub page: Option<String>,
+    pub name: String,
+    pub edit: TextEdit,
+}
+
 pub struct Editing {
     pub block: String,
     pub edit: TextEdit,
@@ -124,6 +132,8 @@ pub enum MenuAt {
     Handle(String),
     /// The choices of a select, status or multi-select property.
     Prop(String),
+    /// The same for another row than the open page: a table cell or the side peek.
+    Cell(String, String),
     /// The emoji picker for the page's icon.
     Icon,
     /// The cover gallery.
@@ -311,7 +321,10 @@ pub struct App {
     /// The page just moved to the trash, for Undo, until the time stored with it.
     pub trashed: Option<Trashed>,
     /// A property being typed into: its name and the draft.
-    pub prop_edit: Option<(String, TextEdit)>,
+    pub prop_edit: Option<PropEdit>,
+    /// The row open in the side peek.
+    pub peek: Option<String>,
+    pub peek_pane: PaneState,
     pub comments: HashMap<String, Comments>,
     pub comment_draft: TextEdit,
     /// A comment being edited, and its text.
@@ -394,6 +407,8 @@ impl App {
             confirm_trash: None,
             trashed: None,
             prop_edit: None,
+            peek: None,
+            peek_pane: PaneState::new(420.0).range(340.0, 640.0),
             comments: HashMap::new(),
             comment_draft: TextEdit::new(""),
             comment_edit: None,
@@ -561,6 +576,7 @@ impl App {
         self.commit_edit();
         self.commit_title();
         self.prop_edit = None;
+        self.peek = None;
         self.history.clear();
         if record {
             if let Some(cur) = self.current.take() {
@@ -629,6 +645,30 @@ impl App {
                 None => self.load = Load::Failed("This page isn't in the demo workspace.".into()),
             }
         }
+    }
+
+    /// Opens a database row in the side peek, beside the database, loading it if it isn't.
+    pub fn open_peek(&mut self, id: &str) {
+        self.menu = None;
+        self.commit_prop_edit(0.0);
+        self.peek = Some(id.to_owned());
+        if self.docs.contains_key(id) {
+            return;
+        }
+        if self.worker.is_some() {
+            self.send(Job::Open {
+                seq: 0,
+                id: id.to_owned(),
+                kind: Kind::Page,
+            });
+        } else if let Some(d) = demo::doc(id) {
+            self.docs.insert(id.to_owned(), d);
+        }
+    }
+
+    pub fn close_peek(&mut self) {
+        self.commit_prop_edit(0.0);
+        self.peek = None;
     }
 
     /// Opens a page here, or in a new tab when `new_tab` (Ctrl/Cmd held on the click).
@@ -1397,12 +1437,55 @@ impl App {
             .cloned()
     }
 
+    /// Property `name`'s column for page `page`: from the page's own schema, else from the
+    /// database open around it.
+    fn column_of(&self, page: &str, name: &str) -> Option<notion::Column> {
+        let own = self
+            .docs
+            .get(page)
+            .and_then(|d| d.schema.iter().find(|c| c.name == name).cloned());
+        own.or_else(|| match self.current_doc().map(|d| &d.body) {
+            Some(Body::Database { columns, .. }) => {
+                columns.iter().find(|c| c.name == name).cloned()
+            }
+            _ => None,
+        })
+    }
+
+    /// The value of property `name` on page `page`, as its row or page holds it.
+    fn prop_cell(&self, page: &str, name: &str) -> Option<notion::Cell> {
+        if let Some(Body::Page { props, .. }) = self.docs.get(page).map(|d| &d.body)
+            && let Some((_, c)) = props.iter().find(|(n, _)| n == name)
+        {
+            return Some(c.clone());
+        }
+        let Some(Body::Database { columns, rows, .. }) = self.current_doc().map(|d| &d.body) else {
+            return None;
+        };
+        let ci = columns.iter().position(|c| c.name == name)?;
+        rows.iter().find(|r| r.id == page)?.cells.get(ci).cloned()
+    }
+
     /// Changes a property of the open page, here and in its database's table, and in Notion.
     pub fn set_prop(&mut self, name: &str, value: PropValue, now: f64) {
-        let Some(page) = self.current.clone() else {
+        self.set_prop_on(None, name, value, now);
+    }
+
+    /// Changes property `name` of `page` (the open page when `None`).
+    pub fn set_prop_on(&mut self, page: Option<&str>, name: &str, value: PropValue, now: f64) {
+        let Some(page) = page.map(str::to_owned).or_else(|| self.current.clone()) else {
             return;
         };
-        let Some(col) = self.column(name) else { return };
+        let col = match self
+            .column(name)
+            .filter(|_| self.current.as_deref() == Some(&page))
+        {
+            Some(c) => c,
+            None => match self.column_of(&page, name) {
+                Some(c) => c,
+                None => return,
+            },
+        };
         self.set_row_prop(&page, &col, value, now);
     }
 
@@ -1462,37 +1545,45 @@ impl App {
         });
     }
 
-    pub fn start_prop_edit(&mut self, name: &str, tx: &mut Tx) {
+    pub fn start_prop_edit(&mut self, page: Option<&str>, name: &str, tx: &mut Tx) {
         self.commit_prop_edit(tx.clock());
         self.menu = None;
-        let raw = match self.current_doc().map(|d| &d.body) {
-            Some(Body::Page { props, .. }) => props
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, c)| c.raw.clone())
-                .unwrap_or_default(),
-            _ => return,
+        let Some(target) = page.map(str::to_owned).or_else(|| self.current.clone()) else {
+            return;
         };
+        let raw = self
+            .prop_cell(&target, name)
+            .map(|c| c.raw)
+            .unwrap_or_default();
         let mut edit = TextEdit::new(raw.as_str());
         edit.anchor = 0;
         edit.focus = raw.len();
         edit.focused = true;
-        self.prop_edit = Some((name.to_owned(), edit));
+        self.prop_edit = Some(PropEdit {
+            page: page.map(str::to_owned),
+            name: name.to_owned(),
+            edit,
+        });
         tx.focus("prop-editor", false);
     }
 
     pub fn commit_prop_edit(&mut self, now: f64) {
-        let Some((name, edit)) = self.prop_edit.take() else {
+        let Some(PropEdit { page, name, edit }) = self.prop_edit.take() else {
             return;
         };
-        let unchanged = match self.current_doc().map(|d| &d.body) {
-            Some(Body::Page { props, .. }) => props
-                .iter()
-                .any(|(n, c)| *n == name && c.raw == edit.text.trim()),
-            _ => true,
+        let Some(target) = page.clone().or_else(|| self.current.clone()) else {
+            return;
         };
+        let unchanged = self
+            .prop_cell(&target, &name)
+            .is_none_or(|c| c.raw == edit.text.trim());
         if !unchanged {
-            self.set_prop(&name, PropValue::Text(edit.text.clone()), now);
+            self.set_prop_on(
+                page.as_deref(),
+                &name,
+                PropValue::Text(edit.text.clone()),
+                now,
+            );
         }
     }
 
@@ -2482,7 +2573,11 @@ fn spec() -> AppSpec<App> {
                 s.navigate("r2", true);
                 let mut edit = TextEdit::new("2026-12-18");
                 edit.focused = true;
-                s.prop_edit = Some(("Due".into(), edit));
+                s.prop_edit = Some(PropEdit {
+                    page: None,
+                    name: "Due".into(),
+                    edit,
+                });
             }),
             ("icon-picker", |s| s.menu = Some(MenuAt::Icon)),
             ("undo", |s| {

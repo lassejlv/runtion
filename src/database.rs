@@ -208,6 +208,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
             .w(total)
             .h(40.0)
             .center_y()
+            .hover_group()
             .border_sides([0.0, 0.0, 1.0, 0.0], look.line())
             .hover_fill(look.wash())
             .cursor(Cursor::Pointer)
@@ -229,6 +230,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 if let PageIcon::Emoji(e) = &r.icon {
                     name = name.child(text(e.clone()).font(look.style(14.0, 20.0, 400.0)));
                 }
+                let pid = r.id.clone();
                 name.child(
                     text(title)
                         .font(look.style(14.0, 20.0, 500.0))
@@ -239,6 +241,30 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                         })
                         .truncate()
                         .shrink(),
+                )
+                .child(spacer())
+                .child(
+                    row()
+                        .key("peek")
+                        .h(22.0)
+                        .px(6.0)
+                        .gap(4.0)
+                        .center_y()
+                        .radius(5.0)
+                        .border(1.0, look.line())
+                        .fill(look.k.c.bg_base)
+                        .hover_fill(look.wash())
+                        .group_opacity(0.0, 1.0)
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("Open in side peek")
+                        .child(icon(&icons::SIDEBAR_RIGHT, 12.0).color(look.muted()))
+                        .child(
+                            text("Open")
+                                .font(look.style(11.0, 14.0, 500.0))
+                                .color(look.muted()),
+                        )
+                        .on_press(move |s: &mut App| s.open_peek(&pid)),
                 )
             } else if columns[i].kind == "checkbox" {
                 let (rid, on) = (
@@ -262,6 +288,18 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                         look,
                     ))
                     .on_press(move |s: &mut App, tx: &mut Tx| s.toggle_cell(&rid, i, tx.clock()))
+            } else if columns[i].editable() {
+                let empty = crate::notion::Cell::default();
+                let value = r.cells.get(i).unwrap_or(&empty);
+                row().w_full().min_w(0.0).child(crate::blocks::prop_value(
+                    s,
+                    Some(&r.id),
+                    &columns[i].name,
+                    value,
+                    Some(&columns[i]),
+                    look,
+                    layer,
+                ))
             } else {
                 row().min_w(0.0).children(
                     r.cells
@@ -618,7 +656,7 @@ fn view_tabs(
     let k = &look.k;
     let mut tabs = row()
         .key("db-views")
-        .w_full()
+        .min_w(0.0)
         .gap(2.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], look.line());
@@ -666,7 +704,7 @@ fn view_tabs(
     if s.view_loading {
         tabs = tabs.child(rune_kit::Spinner::new().size(12.0).build(k).ml(6.0));
     }
-    tabs
+    col().key("db-views-scroll").w_full().child(tabs).scroll_x()
 }
 
 /// The column a board groups by: the first status column, else the first select.

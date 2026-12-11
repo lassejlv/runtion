@@ -202,6 +202,11 @@ pub static SEPARATOR_HORIZONTAL: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12H21"/> <path d="M8 7L12 3L16 7"/> <path d="M8 17L12 21L16 17"/></g>"#,
 };
+pub static SIDEBAR_RIGHT: Icon = Icon {
+    name: "lunicons-sidebar-right",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/> <path d="M15 4V20"/></g>"#,
+};
 pub static SORT_ASCENDING: Icon = Icon {
     name: "lunicons-sort-ascending",
     view: 24.0,

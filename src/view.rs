@@ -1321,7 +1321,7 @@ fn problem(msg: &str, look: &Look) -> El {
 
 fn comments_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     let k = &look.k;
-    let page = s.current.clone().unwrap_or_default();
+    let page = s.thread().unwrap_or_default();
     let mut list = col()
         .key("comment-list")
         .w_full()
@@ -1384,9 +1384,49 @@ fn comments_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .h(48.0)
                 .px(16.0)
+                .gap(8.0)
                 .center_y()
-                .child(text("Comments").font(k.ty.ui_medium).color(look.text())),
+                .child(
+                    text(if s.comment_on.is_some() {
+                        "Comments on a block"
+                    } else {
+                        "Comments"
+                    })
+                    .font(k.ty.ui_medium)
+                    .color(look.text()),
+                )
+                .child(spacer())
+                .children(s.comment_on.is_some().then(|| {
+                    row()
+                        .key("comments-page")
+                        .h(26.0)
+                        .px(8.0)
+                        .radius(8.0)
+                        .center_y()
+                        .hover_fill(look.wash())
+                        .cursor(Cursor::Pointer)
+                        .role("button")
+                        .label("The page's comments")
+                        .child(text("Page").font(k.ty.small).color(look.muted()))
+                        .on_press(|s: &mut App| s.page_comments())
+                })),
         )
+        .children(s.comment_on.as_ref().and_then(|b| s.block(b)).map(|b| {
+            let quote = b.kind.text().map(|t| t.to_plain()).unwrap_or_default();
+            row().w_full().px(16.0).pb(4.0).child(
+                row()
+                    .key("comment-quote")
+                    .w_full()
+                    .pl(10.0)
+                    .border_sides([0.0, 0.0, 0.0, 2.0], look.fg(0.25))
+                    .child(
+                        text(quote)
+                            .font(look.style(13.0, 19.0, 400.0))
+                            .color(look.muted())
+                            .max_lines(3),
+                    ),
+            )
+        }))
         .child(
             col()
                 .w_full()
@@ -2076,6 +2116,13 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
                 .on_select(move |s: &mut App| s.duplicate_block(&id)),
         );
     }
+    let id = block.to_owned();
+    items.push(
+        MenuItem::new("Comment")
+            .key("block-comment")
+            .icon(&icons::COMMENT)
+            .on_select_tx(move |s: &mut App, tx: &mut Tx| s.comment_on_block(&id, tx)),
+    );
     let id = block.to_owned();
     items.push(
         MenuItem::new("Copy link to block")

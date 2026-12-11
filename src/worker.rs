@@ -144,6 +144,10 @@ pub enum Job {
     },
     /// The workspace's people, to mention.
     People,
+    /// Which of these blocks have comments, asked one by one and slowly, in the background.
+    ScanComments {
+        blocks: Vec<String>,
+    },
     /// A page's child database: read when it's inline, to draw in the page.
     Inline {
         id: String,
@@ -159,6 +163,8 @@ pub enum Job {
         page: String,
         text: String,
         temp: String,
+        /// `page` is a block: the comment goes on it.
+        block: bool,
     },
     Image {
         url: String,
@@ -220,6 +226,8 @@ pub enum Done {
         bytes: Result<Vec<u8>, String>,
     },
     People(Vec<(String, String)>),
+    /// The comments on blocks that have some.
+    BlockComments(Vec<(String, Vec<Comment>)>),
     /// A file didn't reach Notion; its block, made while it uploaded, goes.
     UploadFailed {
         temp: String,
@@ -407,10 +415,16 @@ impl Job {
             Job::RemoveCover { id, kind } => Job::RemoveCover { id: r(id), kind },
             Job::EditComment { id, text } => Job::EditComment { id: r(id), text },
             Job::DeleteComment { id } => Job::DeleteComment { id: r(id) },
-            Job::AddComment { page, text, temp } => Job::AddComment {
+            Job::AddComment {
+                page,
+                text,
+                temp,
+                block,
+            } => Job::AddComment {
                 page: r(page),
                 text,
                 temp,
+                block,
             },
             other => other,
         }
@@ -544,6 +558,20 @@ impl Worker {
                             post(Done::Opened { seq, doc });
                         }
                         Err(error) => post(Done::OpenFailed { seq, error }),
+                    }
+                }
+                Job::ScanComments { blocks } => {
+                    let mut found = Vec::new();
+                    for b in blocks {
+                        match client.comments(&b) {
+                            Ok(list) if !list.is_empty() => found.push((b, list)),
+                            Ok(_) => {}
+                            Err(_) => break,
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(350));
+                    }
+                    if !found.is_empty() {
+                        post(Done::BlockComments(found));
                     }
                 }
                 Job::People => {
@@ -718,8 +746,13 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             .err()
             .map(not_ours)
             .and_then(failed),
-        Job::AddComment { page, text, temp } => Some(Done::Commented {
-            comment: client.add_comment(&page, &text),
+        Job::AddComment {
+            page,
+            text,
+            temp,
+            block,
+        } => Some(Done::Commented {
+            comment: client.add_comment(&page, &text, block),
             page,
             temp,
         }),
@@ -730,6 +763,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         | Job::Comments { .. }
         | Job::Inline { .. }
         | Job::People
+        | Job::ScanComments { .. }
         | Job::Image { .. } => None,
     }
 }

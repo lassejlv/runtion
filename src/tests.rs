@@ -1593,6 +1593,36 @@ fn at_mentions_people_pages_and_dates() {
 }
 
 #[test]
+fn block_comments_open_from_the_margin_and_the_menu() {
+    let mut rt = runtime();
+    tap(&mut rt, "b-h-t3/comment-marker");
+    assert_eq!(rt.state.comment_on.as_deref(), Some("h-t3"));
+    assert!(rt.state.comments_pane.is_open());
+    assert!(rt.find("comment-quote").is_some(), "the block is quoted");
+    rt.paste("Signed builds are up.");
+    settle(&mut rt);
+    press(&mut rt, Key::Enter, false);
+    let count = |rt: &Runtime<App>, id: &str| match rt.state.comments.get(id) {
+        Some(Comments::Ready(list)) => list.len(),
+        _ => 0,
+    };
+    assert_eq!(count(&rt, "h-t3"), 2, "the comment goes on the block");
+    assert_eq!(count(&rt, "home"), 0, "not the page");
+    tap(&mut rt, "comments-page");
+    assert_eq!(rt.state.comment_on, None);
+    assert!(count(&rt, "home") > 0, "the page's own comments");
+
+    hover(&mut rt, "b-h-t2");
+    tap(&mut rt, "handle");
+    tap(&mut rt, "block-comment");
+    assert_eq!(rt.state.comment_on.as_deref(), Some("h-t2"));
+    assert!(
+        rt.find("b-h-t2/comment-marker").is_none(),
+        "no marker until it has one"
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1979,6 +2009,44 @@ fn comments_show_and_a_new_one_is_added() {
 }
 
 /// Every write against the real API, on a page made for the test and moved to the trash after.
+/// Comments on a block against Notion: `cargo test live_writes -- --ignored`.
+#[test]
+#[ignore = "talks to Notion"]
+fn live_writes_block_comments() {
+    use notion::{Client, NewBlock};
+    let c = Client::new(App::token().expect("NOTION_TOKEN"));
+    let host = c
+        .workspace()
+        .expect("the workspace loads")
+        .into_iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(
+            &Parent::Page(host.id.clone()),
+            "title",
+            "Runtion block comment test",
+        )
+        .expect("a page is made");
+    let result = (|| -> Result<(), String> {
+        let line = c.append(&page.id, &NewBlock::paragraph("A line to talk about"), None)?;
+        let made = c.add_comment(&line.id, "On the line", true)?;
+        let on_block = c.comments(&line.id)?;
+        assert_eq!(on_block.len(), 1);
+        assert_eq!(on_block[0].text.to_plain(), "On the line");
+        assert!(
+            c.comments(&page.id)?.is_empty(),
+            "the page's own list leaves it out"
+        );
+        c.delete_comment(&made.id)?;
+        assert!(c.comments(&line.id)?.is_empty(), "and it can go");
+        Ok(())
+    })();
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
+    result.expect("block comments land");
+}
+
 /// Mentions from the "@" menu against Notion: `cargo test live_writes -- --ignored`.
 #[test]
 #[ignore = "talks to Notion"]
@@ -2571,7 +2639,7 @@ fn live_writes_round_trip() {
             Parent::Page(page.id.clone()),
             "the page moved inside"
         );
-        match c.add_comment(&page.id, "From the test") {
+        match c.add_comment(&page.id, "From the test", false) {
             Ok(made) => {
                 let listed = c.comments(&page.id)?;
                 eprintln!("comments: {} on the page", listed.len());

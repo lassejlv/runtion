@@ -124,4 +124,8 @@ Hover a page in the sidebar for its **⋯** (or right-click it): new page inside
 
 The speech-bubble button in the toolbar (Ctrl Shift M, ⌘⇧M on macOS) opens the page's comments beside it, each with who wrote it and when. Type at the bottom and press Return to add one.
 
+To talk about one block, open its menu (the **⋮⋮** handle or a right-click) and pick **Comment**. The pane then shows that block's comments under a quote of it, and what you add goes on the block; **Page** goes back to the page's own. Blocks with comments show a count in the right margin that opens them. Notion's API lists comments one block at a time, so when a page opens Runtion asks about its first 40 blocks with text, slowly and in the background, and the counts appear as the answers come.
+
+![Comments on a block](images/block-comments-dark.png)
+
 Hover a comment you wrote and use its **⋯** menu to **Edit** it (Return saves, Escape cancels) or **Delete** it. Notion's API only lets an integration change comments written through it. The menu shows on comments credited to you, and if Notion refuses one you wrote in Notion itself, a line at the bottom of the page says so.

@@ -1937,11 +1937,17 @@ impl Client {
             .map(drop)
     }
 
-    pub fn add_comment(&self, page: &str, text: &str) -> Result<Comment, String> {
+    /// Adds a comment to page `on`, or to block `on` when `block`.
+    pub fn add_comment(&self, on: &str, text: &str, block: bool) -> Result<Comment, String> {
+        let parent = if block {
+            json!({ "block_id": on })
+        } else {
+            json!({ "page_id": on })
+        };
         let c = self.send(
             "POST",
             "comments",
-            Some(json!({ "parent": { "page_id": page }, "rich_text": rich(text) })),
+            Some(json!({ "parent": parent, "rich_text": rich(text) })),
         )?;
         Ok(Comment {
             id: c["id"].as_str().unwrap_or_default().to_owned(),

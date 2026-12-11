@@ -1027,6 +1027,9 @@ fn top_level(
     if let Some(line) = drop_line(s, &b.id, look) {
         wrapper = wrapper.child(line.ml(HANDLE_W));
     }
+    if let Some(m) = comment_marker(s, &b.id, look) {
+        wrapper = wrapper.child(m);
+    }
     wrapper
 }
 
@@ -1253,9 +1256,51 @@ fn render_blocks(
             if let Some(line) = drop_line(s, &b.id, look) {
                 e = e.child(line);
             }
+            if let Some(m) = comment_marker(s, &b.id, look) {
+                e = e.child(m);
+            }
             e
         })
         .collect()
+}
+
+/// The mark in a block's right margin when it has comments: their count, opening them.
+fn comment_marker(s: &App, id: &str, look: &Look) -> Option<El> {
+    let n = match s.comments.get(id) {
+        Some(crate::Comments::Ready(list)) if !list.is_empty() => list.len(),
+        _ => return None,
+    };
+    let open = s.comment_on.as_deref() == Some(id) && s.comments_pane.is_open();
+    let bid = id.to_owned();
+    Some(
+        row()
+            .key("comment-marker")
+            .pin(None, Some(2.0), Some(-52.0), None)
+            .h(24.0)
+            .px(6.0)
+            .gap(4.0)
+            .radius(6.0)
+            .center_y()
+            .fill(if open {
+                look.wash()
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(format!(
+                "{n} comment{} on this block",
+                if n == 1 { "" } else { "s" }
+            ))
+            .child(icon(&icons::COMMENT, 14.0).color(look.muted()))
+            .child(
+                text(n.to_string())
+                    .font(look.style(12.0, 16.0, 500.0))
+                    .color(look.muted()),
+            )
+            .on_press(move |s: &mut App, tx: &mut Tx| s.comment_on_block(&bid, tx)),
+    )
 }
 
 fn children(s: &App, b: &Block, depth: u8, look: &Look, layer: &mut Vec<El>) -> Option<El> {

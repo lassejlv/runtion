@@ -480,6 +480,17 @@ fn roadmap_rows() -> Vec<Row> {
     .collect()
 }
 
+/// The comments on the home page's last to-do.
+pub fn block_comments() -> Vec<Comment> {
+    vec![Comment {
+        id: "c-t3".into(),
+        text: Text::plain("Linking the AppImage here once it's signed."),
+        when: "Dec 10, 2026".into(),
+        mine: false,
+        author: "Maja".into(),
+    }]
+}
+
 pub fn comments() -> Vec<Comment> {
     vec![
         Comment {

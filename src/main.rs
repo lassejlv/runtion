@@ -375,6 +375,10 @@ pub struct App {
     pub card_drag: Option<CardDrag>,
     pub peek_pane: PaneState,
     pub comments: HashMap<String, Comments>,
+    /// The block whose comments the pane shows; `None` shows the page's.
+    pub comment_on: Option<String>,
+    /// Pages whose blocks were asked for their comments this session.
+    pub scanned: HashSet<String>,
     pub comment_draft: TextEdit,
     /// A comment being edited, and its text.
     pub comment_edit: Option<(String, TextEdit)>,
@@ -479,6 +483,8 @@ impl App {
             card_drag: None,
             peek_pane: PaneState::new(420.0).range(340.0, 640.0),
             comments: HashMap::new(),
+            comment_on: None,
+            scanned: HashSet::new(),
             comment_draft: TextEdit::new(""),
             comment_edit: None,
             hover_comment: None,
@@ -515,6 +521,8 @@ impl App {
     /// The demo workspace with Home open: the state scenes and tests start from.
     fn demo() -> App {
         let mut s = App::new();
+        s.comments
+            .insert("h-t3".into(), Comments::Ready(demo::block_comments()));
         s.sync = Sync::Demo;
         s.items = demo::items();
         s.people = demo::people();
@@ -655,6 +663,7 @@ impl App {
         self.commit_title();
         self.prop_edit = None;
         self.peek = None;
+        self.comment_on = None;
         self.history.clear();
         if record {
             if let Some(cur) = self.current.take() {
@@ -1111,11 +1120,32 @@ impl App {
         }
     }
 
+    /// What the comments pane is about: the block it's on, else the open page.
+    pub fn thread(&self) -> Option<String> {
+        self.comment_on.clone().or_else(|| self.current.clone())
+    }
+
+    /// A block's comments in the pane, from its margin marker or its menu's Comment.
+    pub fn comment_on_block(&mut self, id: &str, tx: &mut Tx) {
+        self.menu = None;
+        self.comment_on = Some(id.to_owned());
+        self.comments_pane.set_open(true);
+        self.peek = None;
+        self.load_comments();
+        tx.focus("comment-draft", false);
+    }
+
+    /// Back to the page's own comments.
+    pub fn page_comments(&mut self) {
+        self.comment_on = None;
+        self.load_comments();
+    }
+
     fn load_comments(&mut self) {
-        let Some(page) = self.current.clone() else {
+        let Some(page) = self.thread() else {
             return;
         };
-        if self.kind_of(&page) == Kind::Database {
+        if self.comment_on.is_none() && self.kind_of(&page) == Kind::Database {
             return;
         }
         if self.worker.is_some() {
@@ -1124,15 +1154,48 @@ impl App {
                 .or_insert(Comments::Loading);
             self.send(Job::Comments { page });
         } else {
+            let demo = if self.comment_on.is_some() {
+                Vec::new()
+            } else {
+                demo::comments()
+            };
             self.comments
                 .entry(page)
-                .or_insert_with(|| Comments::Ready(demo::comments()));
+                .or_insert_with(|| Comments::Ready(demo));
+        }
+    }
+
+    /// Asks Notion, in the background, which of page `id`'s blocks have comments, so their
+    /// margins can show it. The API lists comments one block at a time, so this reads at most
+    /// the first 40 blocks with text, once a session.
+    fn scan_comments(&mut self, id: &str) {
+        if self.worker.is_none() || !self.scanned.insert(id.to_owned()) {
+            return;
+        }
+        let Some(Body::Page { blocks, .. }) = self.docs.get(id).map(|d| &d.body) else {
+            return;
+        };
+        let mut ids = Vec::new();
+        fn walk(bs: &[Block], out: &mut Vec<String>) {
+            for b in bs {
+                if out.len() >= 40 {
+                    return;
+                }
+                if b.kind.text().is_some() {
+                    out.push(b.id.clone());
+                }
+                walk(&b.children, out);
+            }
+        }
+        walk(blocks, &mut ids);
+        if !ids.is_empty() {
+            self.send(Job::ScanComments { blocks: ids });
         }
     }
 
     pub fn send_comment(&mut self, now: f64) {
         let text = self.comment_draft.text.trim().to_owned();
-        let Some(page) = self.current.clone() else {
+        let Some(page) = self.thread() else {
             return;
         };
         if text.is_empty() {
@@ -1156,13 +1219,18 @@ impl App {
         }
         self.comment_draft.clear();
         if self.worker.is_some() {
-            self.send(Job::AddComment { page, text, temp });
+            self.send(Job::AddComment {
+                page,
+                text,
+                temp,
+                block: self.comment_on.is_some(),
+            });
         }
         let _ = now;
     }
 
     fn comment_mut(&mut self, id: &str) -> Option<&mut Comment> {
-        let page = self.current.clone()?;
+        let page = self.thread()?;
         match self.comments.get_mut(&page)? {
             Comments::Ready(list) => list.iter_mut().find(|c| c.id == id),
             _ => None,
@@ -1203,7 +1271,7 @@ impl App {
         if self.comment_edit.as_ref().is_some_and(|(e, _)| e == id) {
             self.comment_edit = None;
         }
-        if let Some(page) = self.current.clone()
+        if let Some(page) = self.thread()
             && let Some(Comments::Ready(list)) = self.comments.get_mut(&page)
         {
             list.retain(|c| c.id != id);
@@ -2376,6 +2444,9 @@ impl App {
                 self.docs.insert(id.clone(), doc);
                 self.want_images(&id);
                 self.want_databases(&id);
+                if open && !database {
+                    self.scan_comments(&id);
+                }
                 if open && database && self.db.view.is_some() {
                     self.query_view();
                 }
@@ -2455,6 +2526,11 @@ impl App {
                     }
                 }
                 self.say(format!("Couldn't make the page: {error}"), now);
+            }
+            Done::BlockComments(found) => {
+                for (block, list) in found {
+                    self.comments.insert(block, Comments::Ready(list));
+                }
             }
             Done::Comments { page, comments } => {
                 let state = match comments {

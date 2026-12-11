@@ -52,6 +52,14 @@ pub fn items() -> Vec<Item> {
     v
 }
 
+/// The demo workspace's people, to mention.
+pub fn people() -> Vec<(String, String)> {
+    vec![
+        ("u-lasse".into(), "Lasse".into()),
+        ("u-maja".into(), "Maja Holm".into()),
+    ]
+}
+
 fn t(s: &str) -> Text {
     Text::plain(s)
 }

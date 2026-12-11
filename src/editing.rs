@@ -686,7 +686,11 @@ impl App {
 
     /// Keys the field gets before its editor: the ones that cross from block to block.
     pub fn field_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.slash_key(ev, tx) || self.format_key(ev) || self.history_key(ev) {
+        if self.slash_key(ev, tx)
+            || self.mention_key(ev, tx)
+            || self.format_key(ev)
+            || self.history_key(ev)
+        {
             return true;
         }
         let Some(e) = &self.editing else {

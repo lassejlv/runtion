@@ -19,6 +19,7 @@ mod editing;
 mod editor;
 mod filters;
 mod icons;
+mod mentions;
 mod notion;
 mod paste;
 mod schema;
@@ -341,6 +342,12 @@ pub struct App {
     pub slash_active: (String, usize),
     /// A "/" menu closed with Escape: its block and where its "/" is.
     pub slash_closed: Option<(String, usize)>,
+    /// The "@" menu's highlighted row (for the query it was picked in) and the "@" it was
+    /// closed on, as for "/".
+    pub mention_active: (String, usize),
+    pub mention_closed: Option<(String, usize)>,
+    /// The workspace's people, by id and name, to mention.
+    pub people: Vec<(String, String)>,
     /// A block's field that isn't being edited, holding a press's caret until its focus opens it.
     pub standin: Option<(String, TextEdit)>,
     /// The caret of the block being edited and where its field is, as last drawn, in window
@@ -457,6 +464,9 @@ impl App {
             colors_open: false,
             slash_active: (String::new(), 0),
             slash_closed: None,
+            mention_active: (String::new(), 0),
+            mention_closed: None,
+            people: Vec::new(),
             caret: std::cell::Cell::new(None),
             field_rect: rune::Live::new([0.0; 4]),
             hover_block: None,
@@ -507,6 +517,7 @@ impl App {
         let mut s = App::new();
         s.sync = Sync::Demo;
         s.items = demo::items();
+        s.people = demo::people();
         s.first_name = Some("Lasse".into());
         s.expanded.insert("journal".into());
         s.navigate("home", false);
@@ -942,6 +953,7 @@ impl App {
         };
         let w = Worker::start(token, waker);
         w.send(Job::Sync);
+        w.send(Job::People);
         self.worker = Some(w);
         self.token_source = Some(source);
         self.sync = Sync::Loading;
@@ -1047,6 +1059,7 @@ impl App {
         self.token_source = None;
         self.sync = Sync::Demo;
         self.items = demo::items();
+        self.people = demo::people();
         self.docs.clear();
         self.comments.clear();
         self.current = None;
@@ -2289,6 +2302,7 @@ impl App {
                 }
                 self.say(format!("Couldn't upload “{name}”: {error}"), now);
             }
+            Done::People(people) => self.people = people,
             Done::Inline { doc } => {
                 if self.current.as_deref() != Some(doc.id.as_str()) {
                     self.docs.insert(doc.id.clone(), doc);

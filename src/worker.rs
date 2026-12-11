@@ -142,6 +142,8 @@ pub enum Job {
     Comments {
         page: String,
     },
+    /// The workspace's people, to mention.
+    People,
     /// A page's child database: read when it's inline, to draw in the page.
     Inline {
         id: String,
@@ -217,6 +219,7 @@ pub enum Done {
         url: String,
         bytes: Result<Vec<u8>, String>,
     },
+    People(Vec<(String, String)>),
     /// A file didn't reach Notion; its block, made while it uploaded, goes.
     UploadFailed {
         temp: String,
@@ -543,6 +546,11 @@ impl Worker {
                         Err(error) => post(Done::OpenFailed { seq, error }),
                     }
                 }
+                Job::People => {
+                    if let Ok(people) = client.people() {
+                        post(Done::People(people));
+                    }
+                }
                 Job::Inline { id } => {
                     if let Ok(Some(doc)) = client.inline_database(&id) {
                         post(Done::Inline { doc });
@@ -721,6 +729,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         | Job::QueryView { .. }
         | Job::Comments { .. }
         | Job::Inline { .. }
+        | Job::People
         | Job::Image { .. } => None,
     }
 }

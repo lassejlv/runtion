@@ -26,6 +26,10 @@ Notion's API can't move a block or change its type, so Tab, Shift+Tab and Backsp
 
 Formatting stays as you type: bold, italic, underline, strikethrough, inline code, links and text colours are kept and saved back as they look. Select text and a toolbar shows above it, with bold, italic, underline, strikethrough, code, link and text colour. The keys are Notion's: **Ctrl/⌘ B**, **I** and **U**, **Ctrl/⌘ Shift S** for strikethrough, **Ctrl/⌘ E** for code, and **Ctrl/⌘ K** to link the selection (with nothing selected, Ctrl/⌘ K still searches). Mentions of pages, people and dates, and inline equations, move as one piece: the caret steps over them and Backspace removes them whole.
 
+Type **@** to mention someone, a page or a date: the menu under the caret lists people, then Today, Tomorrow and Yesterday (or a date typed as `2027-01-08`), then pages, narrowing as you type. Up and Down pick, Return or Tab puts the mention in, and Escape closes the menu. People are the workspace's members when the integration may read user information; personal access tokens can only offer you.
+
+![The @ menu](images/mention-dark.png)
+
 Two things stay read-only, because saving them would lose something: text with a background highlight, and mentions Notion's API can't write back, such as link previews. Open those in Notion from the **⋯** menu.
 
 ## Code, equations and diagrams

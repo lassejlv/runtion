@@ -1556,6 +1556,43 @@ fn table_cells_take_typing_and_tab_between() {
 }
 
 #[test]
+fn at_mentions_people_pages_and_dates() {
+    let mut rt = runtime();
+    let line = empty_line(&mut rt);
+    type_text(&mut rt, "Ask @maj");
+    let (items, _) = rt.state.mention_menu().expect("the @ menu opens");
+    assert_eq!(items[0].label, "@Maja Holm");
+    assert!(rt.find("mention-menu-content").is_some(), "under the caret");
+    press(&mut rt, Key::Enter, false);
+    assert!(rt.state.mention_menu().is_none(), "picking closes it");
+    type_text(&mut rt, "about @readi");
+    let (items, _) = rt.state.mention_menu().expect("pages too");
+    assert_eq!(items[0].label, "Reading list");
+    press(&mut rt, Key::Enter, false);
+    type_text(&mut rt, "by @tomor");
+    press(&mut rt, Key::Enter, false);
+    type_text(&mut rt, "@");
+    press(&mut rt, Key::Escape, false);
+    assert!(rt.state.mention_menu().is_none(), "Escape closes the menu");
+    assert!(rt.state.editing.is_some(), "and only the menu");
+    press(&mut rt, Key::Escape, false);
+    let text = home_block(&rt, &line).kind.text().cloned().expect("text");
+    let atoms: Vec<String> = text
+        .0
+        .iter()
+        .filter_map(|r| match &r.atom {
+            Some(notion::Atom::Mention(m)) => m["type"].as_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(atoms, ["user", "page", "date"]);
+    assert!(
+        text.to_plain()
+            .starts_with("Ask @Maja Holm about Reading list by Tomorrow, ")
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1942,6 +1979,79 @@ fn comments_show_and_a_new_one_is_added() {
 }
 
 /// Every write against the real API, on a page made for the test and moved to the trash after.
+/// Mentions from the "@" menu against Notion: `cargo test live_writes -- --ignored`.
+#[test]
+#[ignore = "talks to Notion"]
+fn live_writes_mentions() {
+    use notion::{Atom, Client, NewBlock, Run, Text};
+    let c = Client::new(App::token().expect("NOTION_TOKEN"));
+    let host = c
+        .workspace()
+        .expect("the workspace loads")
+        .into_iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(
+            &Parent::Page(host.id.clone()),
+            "title",
+            "Runtion mention test",
+        )
+        .expect("a page is made");
+    let people = c.people();
+    eprintln!("people: {:?}", people.as_ref().map(Vec::len));
+    let result = (|| -> Result<(), String> {
+        let mention = |json: serde_json::Value, label: &str| Run {
+            text: label.to_owned(),
+            atom: Some(Atom::Mention(json)),
+            ..Run::default()
+        };
+        let mut runs = vec![
+            Run {
+                text: "See ".into(),
+                ..Run::default()
+            },
+            mention(
+                serde_json::json!({ "type": "page", "page": { "id": host.id } }),
+                &host.title,
+            ),
+            mention(
+                serde_json::json!({ "type": "date", "date": { "start": "2026-12-24" } }),
+                "Dec 24, 2026",
+            ),
+        ];
+        let mut want = vec!["page", "date"];
+        if let Some((id, name)) = people.as_ref().ok().and_then(|p| p.first()) {
+            runs.push(mention(
+                serde_json::json!({ "type": "user", "user": { "id": id } }),
+                &format!("@{name}"),
+            ));
+            want.push("user");
+        }
+        c.append(&page.id, &NewBlock::of_kind("paragraph", Text(runs)), None)?;
+        let notion::Body::Page { blocks, .. } = c.open(&page.id, Kind::Page)?.body else {
+            return Err("not a page".into());
+        };
+        let got: Vec<String> = blocks[0]
+            .kind
+            .text()
+            .map(|t| {
+                t.0.iter()
+                    .filter_map(|r| match &r.atom {
+                        Some(Atom::Mention(m)) => m["type"].as_str().map(str::to_owned),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(got, want);
+        Ok(())
+    })();
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
+    result.expect("mentions land");
+}
+
 /// Simple tables against Notion: `cargo test live_writes -- --ignored`.
 #[test]
 #[ignore = "talks to Notion"]

@@ -86,6 +86,7 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         c = c.child(draft(s, look, blocks.is_empty()));
     }
     slash_menu(s, look, layer);
+    mention_menu(s, look, layer);
     format_bar(s, look, layer);
     let at = match &s.menu {
         Some(MenuAt::Block(_, p)) => Some(*p),
@@ -307,6 +308,51 @@ fn slash_menu(s: &App, look: &Look, layer: &mut Vec<El>) {
             }
         })
         .on_close(|s: &mut App| s.close_slash())
+        .build(k, layer);
+}
+
+/// Notion's "@" menu: under the caret while an "@" is being typed in a block, offering
+/// people, dates and pages to mention.
+fn mention_menu(s: &App, look: &Look, layer: &mut Vec<El>) {
+    let (Some((items, active)), Some([x, y, _, h])) = (s.mention_menu(), s.caret.get()) else {
+        return;
+    };
+    let k = &look.k;
+    layer.push(
+        el().key("mention-anchor")
+            .pin(Some(x), Some(y), None, None)
+            .size(1.0, h)
+            .a11y_hidden(),
+    );
+    let rows = items.iter().map(|m| {
+        let lead = match &m.what {
+            crate::mentions::What::Page(ic, kind) => page_icon(ic, *kind, 16.0, look),
+            crate::mentions::What::Person => icon(&icons::USER, 14.0).color(look.muted()),
+            crate::mentions::What::Date => icon(&icons::CALENDAR, 14.0).color(look.muted()),
+        };
+        PopupItem::new(m.key.clone(), m.label.clone()).leading(
+            row()
+                .size(22.0, 22.0)
+                .center()
+                .radius(5.0)
+                .fill(look.wash())
+                .child(lead),
+        )
+    });
+    PopupList::new("mention-menu", "mention-anchor")
+        .label("Mention a person, page or date")
+        .open(true)
+        .side(Side::Bottom)
+        .align(Align::Start)
+        .offset(4.0)
+        .width(280.0)
+        .max_height(320.0)
+        .non_blocking_dismiss(true)
+        .items(rows)
+        .active(Some(active))
+        .on_active(|s: &mut App, i| s.mention_hover(i))
+        .on_choose(|s: &mut App, id: &str, _: &mut Tx| s.apply_mention(id))
+        .on_close(|s: &mut App| s.close_mentions())
         .build(k, layer);
 }
 

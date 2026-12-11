@@ -1297,6 +1297,44 @@ impl Client {
     /// The first name of the person who added the integration, when Notion says.
     /// Checks the token with Notion, and returns the first name of whoever added the integration.
     /// Who the token belongs to: the person who connected it and their workspace.
+    /// The workspace's people (not its bots), by id and name. Tokens that can't list users
+    /// (personal access tokens, integrations without "read user information") get the person
+    /// the token belongs to.
+    pub fn people(&self) -> Result<Vec<(String, String)>, String> {
+        self.list_people().or_else(|e| {
+            let v = self.send("GET", "users/me", None)?;
+            let owner = &v["bot"]["owner"]["user"];
+            match (owner["id"].as_str(), owner["name"].as_str()) {
+                (Some(id), Some(name)) => Ok(vec![(id.to_owned(), name.to_owned())]),
+                _ => Err(e),
+            }
+        })
+    }
+
+    fn list_people(&self) -> Result<Vec<(String, String)>, String> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut path = "users?page_size=100".to_owned();
+            if let Some(c) = &cursor {
+                path.push_str(&format!("&start_cursor={c}"));
+            }
+            let v = self.send("GET", &path, None)?;
+            for u in v["results"].as_array().into_iter().flatten() {
+                if u["type"] == "person"
+                    && let (Some(id), Some(name)) = (u["id"].as_str(), u["name"].as_str())
+                {
+                    out.push((id.to_owned(), name.to_owned()));
+                }
+            }
+            match (v["has_more"].as_bool(), v["next_cursor"].as_str()) {
+                (Some(true), Some(c)) if out.len() < 500 => cursor = Some(c.to_owned()),
+                _ => break,
+            }
+        }
+        Ok(out)
+    }
+
     pub fn me(&self) -> Result<Me, String> {
         let v = self.send("GET", "users/me", None)?;
         Ok(Me {

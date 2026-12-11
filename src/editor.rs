@@ -28,6 +28,15 @@ pub fn tint_of(hex: &str) -> Option<Tint> {
         .map(|(t, _)| t)
 }
 
+/// The id a pill for `atom` carries, opening `href` when it's followed.
+pub fn pill_id(atom: &Atom, href: Option<String>) -> String {
+    serde_json::to_string(&Pill {
+        atom: atom.clone(),
+        href,
+    })
+    .unwrap_or_default()
+}
+
 /// The atom a pill stands for and the page it opens, read back from its id.
 pub fn pill_atom(id: &str) -> Option<Atom> {
     serde_json::from_str::<Pill>(id).ok().map(|p| p.atom)

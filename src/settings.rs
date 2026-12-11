@@ -2,8 +2,7 @@
 //! opens at launch, updates, and the workspaces connected here. Each one is kept as it changes.
 
 use notra_ui as nu;
-use rune::{El, Tx, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Dialog, SegmentedControl, Switch};
+use rune::{El, Tx, col, row, text};
 use serde::{Deserialize, Serialize};
 
 use crate::style::{Font, PageLook};
@@ -105,7 +104,6 @@ pub fn settings_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
     if !s.settings_open {
         return;
     }
-    let k = &look.k;
     let theme = nu::SegmentedControl::new("set-theme")
         .label("Theme")
         .option("system", "System")
@@ -158,7 +156,11 @@ pub fn settings_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .label("Open on launch")
         .option("last", "Where I left off")
         .option("home", "Home")
-        .selected(if s.startup == Startup::Home { "home" } else { "last" })
+        .selected(if s.startup == Startup::Home {
+            "home"
+        } else {
+            "last"
+        })
         .on_select(|s: &mut App, id: &str| {
             s.set_startup(if id == "home" {
                 Startup::Home
@@ -179,12 +181,12 @@ pub fn settings_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
     } else {
         "Connect another…"
     })
-        .variant(nu::ButtonVariant::Outline)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| {
+    .variant(nu::ButtonVariant::Outline)
+    .on_press_tx(|s: &mut App, tx: &mut Tx| {
         s.settings_open = false;
         s.open_connect(tx);
     })
-        .build(&look.t)
+    .build(&look.t)
     .key("set-connect");
     let body = col()
         .key("settings")

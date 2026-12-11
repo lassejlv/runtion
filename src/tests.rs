@@ -396,7 +396,7 @@ fn a_click_in_the_slash_menu_picks_the_row() {
     let mut rt = runtime();
     empty_line(&mut rt);
     type_text(&mut rt, "/quo");
-    tap(&mut rt, "slash-menu-option-quote");
+    tap(&mut rt, "slash-quote");
     let now = editing(&rt).expect("still editing").to_owned();
     assert!(matches!(home_block(&rt, &now).kind, BlockKind::Quote(_)));
 }
@@ -520,7 +520,7 @@ fn a_click_on_the_handle_opens_the_menu_and_duplicate_copies() {
     hover(&mut rt, "b-h-t2");
     tap(&mut rt, "handle");
     assert_eq!(rt.state.menu, Some(MenuAt::Handle("h-t2".into())));
-    tap(&mut rt, "block-duplicate");
+    tap(&mut rt, "handle-menu-h-t2-item-block-duplicate");
     let order = home_top(&rt);
     let i = order.iter().position(|id| id == "h-t2").expect("h-t2");
     assert_eq!(
@@ -768,7 +768,7 @@ fn a_sidebar_row_has_a_menu_on_hover_that_adds_a_favorite() {
     hover(&mut rt, "nav-recipes");
     tap(&mut rt, "nav-more");
     assert!(matches!(&rt.state.menu, Some(MenuAt::Nav(id, _)) if id == "recipes"));
-    tap(&mut rt, "nav-favorite");
+    tap(&mut rt, "nav-menu-item-nav-favorite");
     assert_eq!(rt.state.favorites, ["recipes"]);
     assert!(
         rt.find("fav-recipes").is_some(),
@@ -783,7 +783,7 @@ fn move_to_puts_a_page_inside_another() {
     let mut rt = runtime();
     hover(&mut rt, "nav-recipes");
     tap(&mut rt, "nav-more");
-    tap(&mut rt, "nav-move");
+    tap(&mut rt, "nav-menu-item-nav-move");
     assert!(
         rt.state
             .palette
@@ -815,7 +815,7 @@ fn the_workspace_row_opens_a_switcher_that_adds_one() {
     );
     tap(&mut rt, "workspace");
     assert_eq!(rt.state.menu, Some(MenuAt::Workspace));
-    tap(&mut rt, "ws-add");
+    tap(&mut rt, "workspace-menu-item-ws-add");
     assert!(rt.state.connect.is_some(), "adding one opens Connect");
 }
 
@@ -823,7 +823,7 @@ fn the_workspace_row_opens_a_switcher_that_adds_one() {
 fn a_locked_page_takes_no_edits() {
     let mut rt = runtime();
     tap(&mut rt, "more");
-    tap(&mut rt, "page-lock");
+    tap(&mut rt, "page-menu-item-page-lock");
     assert!(rt.state.locked());
     tap(&mut rt, "b-h-t3/text");
     assert!(rt.state.editing.is_none(), "text stays put");
@@ -844,10 +844,10 @@ fn full_width_widens_the_page_and_small_text_shrinks_it() {
     };
     let before = width(&rt);
     tap(&mut rt, "more");
-    tap(&mut rt, "page-wide");
+    tap(&mut rt, "page-menu-item-page-wide");
     assert!(width(&rt) > before + 50.0, "{} vs {before}", width(&rt));
     tap(&mut rt, "more");
-    tap(&mut rt, "page-small");
+    tap(&mut rt, "page-menu-item-page-small");
     assert!(rt.state.current_look().small && rt.state.current_look().wide);
 }
 
@@ -1614,7 +1614,7 @@ fn block_comments_open_from_the_margin_and_the_menu() {
 
     hover(&mut rt, "b-h-t2");
     tap(&mut rt, "handle");
-    tap(&mut rt, "block-comment");
+    tap(&mut rt, "handle-menu-h-t2-item-block-comment");
     assert_eq!(rt.state.comment_on.as_deref(), Some("h-t2"));
     assert!(
         rt.find("b-h-t2/comment-marker").is_none(),
@@ -1655,7 +1655,7 @@ fn a_page_copies_as_markdown() {
 fn the_page_menu_copies_markdown() {
     let mut rt = runtime();
     tap(&mut rt, "more");
-    tap(&mut rt, "page-markdown");
+    tap(&mut rt, "page-menu-item-page-markdown");
     assert_eq!(rt.state.menu, None);
     assert!(
         rt.state
@@ -1695,7 +1695,7 @@ fn the_menu_bar_has_file_view_and_go() {
 fn settings_change_the_theme_and_new_pages() {
     let mut rt = runtime();
     tap(&mut rt, "user");
-    tap(&mut rt, "menu-settings");
+    tap(&mut rt, "user-menu-item-menu-settings");
     assert!(rt.state.settings_open);
     assert!(rt.find("settings").is_some());
     tap(&mut rt, "set-small");
@@ -2134,7 +2134,7 @@ fn the_account_menu_turns_translucency_off() {
     let mut rt = runtime();
     tap(&mut rt, "user");
     assert_eq!(rt.state.menu, Some(MenuAt::Account));
-    tap(&mut rt, "menu-translucent");
+    tap(&mut rt, "user-menu-item-menu-translucent");
     assert!(!rt.state.translucent);
     assert!(rt.state.menu.is_none());
 }
@@ -2220,7 +2220,7 @@ fn trash_asks_first_then_removes_the_page_and_its_subpages() {
     let mut rt = runtime();
     tap(&mut rt, "nav-trip");
     tap(&mut rt, "more");
-    tap(&mut rt, "page-trash");
+    tap(&mut rt, "page-menu-item-page-trash");
     assert_eq!(rt.state.confirm_trash.as_deref(), Some("trip"));
     tap(&mut rt, "trash-confirm");
     assert!(rt.state.item("trip").is_none());
@@ -2274,7 +2274,7 @@ fn your_own_comments_edit_and_delete_from_their_menu() {
     rt.pointer_move(x, y);
     settle(&mut rt);
     tap(&mut rt, "comment-actions");
-    tap(&mut rt, "comment-edit");
+    tap(&mut rt, "comment-menu-c2-item-comment-edit");
     assert!(rt.state.comment_edit.is_some());
     press(&mut rt, Key::Command('a'), true);
     rt.paste("Friday for all three.");
@@ -2290,7 +2290,7 @@ fn your_own_comments_edit_and_delete_from_their_menu() {
     rt.pointer_move(x, y);
     settle(&mut rt);
     tap(&mut rt, "comment-actions");
-    tap(&mut rt, "comment-delete");
+    tap(&mut rt, "comment-menu-c2-item-comment-delete");
     assert!(home_comments(&rt).iter().all(|c| c.id != "c2"));
 }
 
@@ -3169,13 +3169,28 @@ fn the_icon_picker_sets_and_removes_the_icon() {
     let mut rt = runtime();
     tap(&mut rt, "doc-icon");
     assert_eq!(rt.state.menu, Some(MenuAt::Icon));
-    tap(&mut rt, "emoji-🦀");
+    type_text(&mut rt, "crab");
+    let crab = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "option" && e.label.as_deref() == Some("crab"))
+        .expect("the search finds the crab");
+    let (x, y) = (
+        crab.rect[0] + crab.rect[2] / 2.0,
+        crab.rect[1] + crab.rect[3] / 2.0,
+    );
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
     assert_eq!(
         rt.state.item("home").map(|i| i.icon.clone()),
         Some(notion::Icon::Emoji("🦀".into()))
     );
-    tap(&mut rt, "doc-icon");
-    tap(&mut rt, "remove-icon");
+    tap(&mut rt, "more");
+    tap(&mut rt, "page-menu-item-page-remove-icon");
     assert_eq!(
         rt.state.docs.get("home").map(|d| d.icon.clone()),
         Some(notion::Icon::None)
@@ -3188,7 +3203,7 @@ fn undo_brings_a_trashed_page_back() {
     let mut rt = runtime();
     tap(&mut rt, "nav-trip");
     tap(&mut rt, "more");
-    tap(&mut rt, "page-trash");
+    tap(&mut rt, "page-menu-item-page-trash");
     tap(&mut rt, "trash-confirm");
     assert!(rt.state.item("trip").is_none());
     tap(&mut rt, "undo");
@@ -3252,6 +3267,6 @@ fn connect_opens_from_the_sidebar_and_checks_the_token_shape() {
 fn the_demo_account_menu_offers_connect() {
     let mut rt = runtime();
     tap(&mut rt, "user");
-    tap(&mut rt, "menu-connect");
+    tap(&mut rt, "user-menu-item-menu-connect");
     assert!(rt.state.connect.is_some());
 }

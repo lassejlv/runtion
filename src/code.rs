@@ -3,9 +3,9 @@
 //! as math, their TeX changed under them.
 
 use rune::{Cursor, El, Key, KeyEvent, TextEdit, Tx, col, row, spacer, text, text_input};
+use rune_kit::Markdown;
 use rune_kit::markdown::MarkdownStyle;
 use rune_kit::syntax::{Highlighter, SyntaxTheme};
-use rune_kit::Markdown;
 use serde_json::json;
 
 use crate::notion::{self, Block, BlockKind, Text};
@@ -425,8 +425,14 @@ pub fn code_block(
     {
         let id = b.id.clone();
         rows = rows.child(
-            crate::ui::item(t, format!("lang-{l}"), capital(l), None, Some(l == language))
-                .on_press(move |s: &mut App| s.set_language(&id, l)),
+            crate::ui::item(
+                t,
+                format!("lang-{l}"),
+                capital(l),
+                None,
+                Some(l == language),
+            )
+            .on_press(move |s: &mut App| s.set_language(&id, l)),
         );
     }
     let content = crate::ui::list().w(240.0).child(find).child(

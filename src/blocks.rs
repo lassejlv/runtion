@@ -7,12 +7,8 @@ use rune::{
     Align, Color, Cursor, El, KeyEvent, Mark, PillStyle, RichStyle, Side, SurfaceFit, Tx, col, el,
     icon, rich, row, text, text_input,
 };
-use rune_kit::{
-    Checkbox, ControlSize, IconButton, IconButtonVariant, Menu, MenuItem, Placement, Popover,
-    PopupItem, PopupList, Spinner, context_menu,
-};
 
-use crate::editing::{BlockRef, SLASH, editable};
+use crate::editing::{BlockRef, editable};
 use crate::notion::{
     Atom, Block, BlockKind, Body, Column, Doc, Icon as PageIcon, Kind, PropValue, Text, Tint,
 };
@@ -26,7 +22,6 @@ const HANDLE_W: f32 = 48.0;
 const LONG_PAGE: usize = 150;
 
 pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
-    let k = &look.k;
     let Body::Page { props, blocks } = &d.body else {
         return el();
     };
@@ -96,20 +91,19 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     slash_menu(s, look, layer);
     mention_menu(s, look, layer);
     format_bar(s, look, layer);
-    let at = match &s.menu {
-        Some(MenuAt::Block(_, p)) => Some(*p),
-        _ => None,
-    };
-    let mut menu = context_menu("block-menu", c, at).on_close(|s: &mut App| {
-        s.menu = None;
-        s.submenu = false;
-    });
-    if let Some(MenuAt::Block(id, _)) = &s.menu {
-        for item in block_menu_items(s, id) {
-            menu = menu.item(item);
-        }
+    if let Some(MenuAt::Block(id, at)) = &s.menu {
+        let menu = nu::DropdownMenu::new("block-menu")
+            .label("Block")
+            .width(200.0)
+            .items(block_menu_items(s, id))
+            .open_sub(s.submenu.then_some("block-turn"))
+            .on_sub(|s: &mut App, sub: Option<&str>| s.submenu = sub.is_some())
+            .on_close(|s: &mut App| {
+                s.menu = None;
+                s.submenu = false;
+            });
+        crate::ui::context(&look.t, menu, *at, layer);
     }
-    let c = menu.min_width(200.0).build(k, layer);
     let band = d.cover.as_ref().map(|url| cover(s, url, look, layer));
     reading_column_wide(band, c, s.current_look().wide)
 }
@@ -280,43 +274,52 @@ fn slash_menu(s: &App, look: &Look, layer: &mut Vec<El>) {
     let (Some((items, active)), Some([x, y, _, h])) = (s.slash_menu(), s.caret.get()) else {
         return;
     };
-    let k = &look.k;
+    let _k = &look.k;
     layer.push(
         el().key("slash-anchor")
             .pin(Some(x), Some(y), None, None)
             .size(1.0, h)
             .a11y_hidden(),
     );
-    let rows = items.iter().map(|item| {
-        PopupItem::new(item.kind, item.label).leading(
-            row()
-                .size(22.0, 22.0)
-                .center()
-                .radius(5.0)
-                .fill(look.wash())
-                .border(1.0, look.line())
-                .child(icon(item.icon, 14.0).color(look.muted())),
+    let t = &look.t;
+    let mut list = crate::ui::list().w(240.0);
+    for (i, item) in items.iter().enumerate() {
+        let kind = item.kind;
+        let lead = row()
+            .size(22.0, 22.0)
+            .center()
+            .radius(5.0)
+            .fill(look.wash())
+            .border(1.0, look.line())
+            .child(icon(item.icon, 14.0).color(look.muted()));
+        list = list.child(
+            crate::ui::item(t, format!("slash-{kind}"), item.label, Some(lead), None)
+                .fill(if i == active {
+                    t.c.shell
+                } else {
+                    Color::TRANSPARENT
+                })
+                .on_hover_change(move |s: &mut App, over: bool, _: &mut Tx| {
+                    if over {
+                        s.slash_hover(i);
+                    }
+                })
+                .preserve_focus_on_press(true)
+                .on_press(move |s: &mut App, tx: &mut Tx| s.apply_slash(kind, tx)),
+        );
+    }
+    layer.push(
+        crate::ui::card(
+            t,
+            col().max_h(320.0).child(list).scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            }),
         )
-    });
-    PopupList::new("slash-menu", "slash-anchor")
+        .key("slash-menu-content")
+        .role("listbox")
         .label("Turn into or add a block")
-        .open(true)
-        .side(Side::Bottom)
-        .align(Align::Start)
-        .offset(4.0)
-        .width(240.0)
-        .max_height(320.0)
-        .non_blocking_dismiss(true)
-        .items(rows)
-        .active(Some(active))
-        .on_active(|s: &mut App, i| s.slash_hover(i))
-        .on_choose(|s: &mut App, id: &str, tx: &mut Tx| {
-            if let Some(item) = SLASH.iter().find(|i| i.kind == id) {
-                s.apply_slash(item.kind, tx);
-            }
-        })
-        .on_close(|s: &mut App| s.close_slash())
-        .build(k, layer);
+        .anchored("slash-anchor", Side::Bottom, Align::Start, 4.0),
+    );
 }
 
 /// Notion's "@" menu: under the caret while an "@" is being typed in a block, offering
@@ -325,43 +328,56 @@ fn mention_menu(s: &App, look: &Look, layer: &mut Vec<El>) {
     let (Some((items, active)), Some([x, y, _, h])) = (s.mention_menu(), s.caret.get()) else {
         return;
     };
-    let k = &look.k;
+    let _k = &look.k;
     layer.push(
         el().key("mention-anchor")
             .pin(Some(x), Some(y), None, None)
             .size(1.0, h)
             .a11y_hidden(),
     );
-    let rows = items.iter().map(|m| {
+    let t = &look.t;
+    let mut list = crate::ui::list().w(280.0);
+    for (i, m) in items.iter().enumerate() {
         let lead = match &m.what {
             crate::mentions::What::Page(ic, kind) => page_icon(ic, *kind, 16.0, look),
             crate::mentions::What::Person => icon(&icons::USER, 14.0).color(look.muted()),
             crate::mentions::What::Date => icon(&icons::CALENDAR, 14.0).color(look.muted()),
         };
-        PopupItem::new(m.key.clone(), m.label.clone()).leading(
-            row()
-                .size(22.0, 22.0)
-                .center()
-                .radius(5.0)
-                .fill(look.wash())
-                .child(lead),
+        let key = m.key.clone();
+        list = list.child(
+            crate::ui::item(
+                t,
+                format!("mention-{}", m.key),
+                m.label.clone(),
+                Some(lead),
+                None,
+            )
+            .fill(if i == active {
+                t.c.shell
+            } else {
+                Color::TRANSPARENT
+            })
+            .on_hover_change(move |s: &mut App, over: bool, _: &mut Tx| {
+                if over {
+                    s.mention_hover(i);
+                }
+            })
+            .preserve_focus_on_press(true)
+            .on_press(move |s: &mut App| s.apply_mention(&key)),
+        );
+    }
+    layer.push(
+        crate::ui::card(
+            t,
+            col().max_h(320.0).child(list).scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            }),
         )
-    });
-    PopupList::new("mention-menu", "mention-anchor")
+        .key("mention-menu-content")
+        .role("listbox")
         .label("Mention a person, page or date")
-        .open(true)
-        .side(Side::Bottom)
-        .align(Align::Start)
-        .offset(4.0)
-        .width(280.0)
-        .max_height(320.0)
-        .non_blocking_dismiss(true)
-        .items(rows)
-        .active(Some(active))
-        .on_active(|s: &mut App, i| s.mention_hover(i))
-        .on_choose(|s: &mut App, id: &str, _: &mut Tx| s.apply_mention(id))
-        .on_close(|s: &mut App| s.close_mentions())
-        .build(k, layer);
+        .anchored("mention-anchor", Side::Bottom, Align::Start, 4.0),
+    );
 }
 
 fn numbering(blocks: &[Block], i: usize) -> usize {
@@ -409,15 +425,15 @@ fn cover(s: &App, url: &str, look: &Look, layer: &mut Vec<El>) -> El {
                 s.want_gallery();
             }
         });
-    let picker = Popover::new("cover-picker")
-        .label("Cover")
-        .trigger(trigger)
-        .open(open)
-        .placement(Placement::BottomEnd)
-        .padding(8.0)
-        .child(cover_gallery(s, look))
-        .on_close(|s: &mut App| s.menu = None)
-        .build(&look.k, layer);
+    let picker = crate::ui::Pop::new("cover-picker", open)
+        .placement(nu::Placement::BottomEnd)
+        .build(
+            &look.t,
+            trigger,
+            col().padding(8.0).child(cover_gallery(s, look)),
+            |s: &mut App| s.menu = None,
+            layer,
+        );
     band.child(
         row()
             .pin(None, None, Some(GALLERY_INSET), Some(GALLERY_INSET + 12.0))
@@ -515,15 +531,7 @@ pub fn cell(value: &crate::notion::Cell, look: &Look) -> El {
     }
 }
 
-/// Emoji the icon picker offers.
-const EMOJI: [&str; 48] = [
-    "📄", "📝", "📓", "📚", "📌", "📎", "🗂️", "🗓️", "✅", "☑️", "⭐", "🔥", "💡", "🎯", "🚀", "🧠",
-    "🛠️", "⚙️", "🔒", "🔑", "💬", "📣", "📈", "💰", "🏠", "🏡", "🏢", "🎓", "🧪", "🎨", "🎵", "🎮",
-    "📷", "✈️", "🚘", "🌍", "🌱", "🍝", "☕", "🍰", "❤️", "😀", "😎", "🤖", "👋", "🐛", "🧩", "🦀",
-];
-
 fn header(s: &App, d: &Doc, kind: Kind, look: &Look, layer: &mut Vec<El>) -> El {
-    let k = &look.k;
     let mut h = col().key("doc-header").w_full().gap(10.0).pb(10.0);
     let open = s.menu == Some(MenuAt::Icon);
     let trigger = match &d.icon {
@@ -536,7 +544,7 @@ fn header(s: &App, d: &Doc, kind: Kind, look: &Look, layer: &mut Vec<El>) -> El 
             .role("button")
             .label("Change icon")
             .child(page_icon(&d.icon, kind, 44.0, look))
-            .on_press(move |s: &mut App| s.menu = if open { None } else { Some(MenuAt::Icon) }),
+            .on_press(move |s: &mut App| s.open_icon_picker(open)),
         PageIcon::None => row()
             .key("add-icon")
             .h(26.0)
@@ -554,60 +562,19 @@ fn header(s: &App, d: &Doc, kind: Kind, look: &Look, layer: &mut Vec<El>) -> El 
                     .font(look.style(13.0, 18.0, 400.0))
                     .color(look.faint()),
             )
-            .on_press(move |s: &mut App| s.menu = if open { None } else { Some(MenuAt::Icon) }),
+            .on_press(move |s: &mut App| s.open_icon_picker(open)),
     };
-    let mut grid = col().key("emoji-grid").gap(2.0);
-    for chunk in EMOJI.chunks(8) {
-        let mut line = row().gap(2.0);
-        for e in chunk {
-            let e = *e;
-            line = line.child(
-                row()
-                    .key(format!("emoji-{e}"))
-                    .size(34.0, 34.0)
-                    .radius(8.0)
-                    .center()
-                    .hover_fill(look.wash())
-                    .cursor(Cursor::Pointer)
-                    .role("button")
-                    .label(e)
-                    .child(text(e).font(look.style(20.0, 24.0, 400.0)))
-                    .on_press(move |s: &mut App| s.set_icon(Some(e))),
-            );
-        }
-        grid = grid.child(line);
-    }
-    let mut picker = col().w_full().gap(8.0).child(grid);
-    if d.icon != PageIcon::None {
-        picker = picker.child(
-            row()
-                .key("remove-icon")
-                .w_full()
-                .h(30.0)
-                .px(8.0)
-                .radius(8.0)
-                .center_y()
-                .hover_fill(look.wash())
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label("Remove icon")
-                .child(
-                    text("Remove icon")
-                        .font(look.style(13.0, 18.0, 400.0))
-                        .color(look.muted()),
-                )
-                .on_press(|s: &mut App| s.set_icon(None)),
-        );
-    }
-    let icon_el = Popover::new("icon-picker")
-        .label("Page icon")
+    let picker = nu::EmojiPicker::new("icon-picker", &s.emoji, |s: &mut App| &mut s.emoji)
+        .on_select(|s: &mut App, e: &str| {
+            s.emoji.remember(e);
+            s.set_icon(Some(e));
+        });
+    let icon_el = nu::EmojiPickerPopover::new(picker)
         .trigger(trigger)
         .open(open)
-        .placement(Placement::BottomStart)
-        .padding(8.0)
-        .child(picker)
+        .placement(nu::Placement::BottomStart)
         .on_close(|s: &mut App| s.menu = None)
-        .build(k, layer);
+        .build(&look.t, layer);
     let locked = s.locked();
     let add_cover = (d.cover.is_none() && !locked && kind == Kind::Page).then(|| {
         row()
@@ -791,21 +758,27 @@ pub fn prop_value(
                     .radius(5.0)
                     .fill(tint.map_or(look.faint(), |t| look.tint(t)));
                 list = list.child(
-                    crate::ui::item(t, format!("opt-{opt}"), opt.clone(), Some(dot), Some(chosen))
-                        .on_press(move |s: &mut App, tx: &mut Tx| {
-                            let v = if multi {
-                                let mut next = current.clone();
-                                if chosen {
-                                    next.retain(|x| *x != o);
-                                } else {
-                                    next.push(o.clone());
-                                }
-                                PropValue::Many(next)
+                    crate::ui::item(
+                        t,
+                        format!("opt-{opt}"),
+                        opt.clone(),
+                        Some(dot),
+                        Some(chosen),
+                    )
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        let v = if multi {
+                            let mut next = current.clone();
+                            if chosen {
+                                next.retain(|x| *x != o);
                             } else {
-                                PropValue::Choose(Some(o.clone()))
-                            };
-                            s.set_prop_on(tg.as_deref(), &n, v, tx.clock());
-                        }),
+                                next.push(o.clone());
+                            }
+                            PropValue::Many(next)
+                        } else {
+                            PropValue::Choose(Some(o.clone()))
+                        };
+                        s.set_prop_on(tg.as_deref(), &n, v, tx.clock());
+                    }),
                 );
             }
             if creates {
@@ -845,7 +818,13 @@ pub fn prop_value(
                 },
                 open,
             )
-            .build(t, trigger, list.w(240.0), |s: &mut App| s.menu = None, layer)
+            .build(
+                t,
+                trigger,
+                list.w(240.0),
+                |s: &mut App| s.menu = None,
+                layer,
+            )
         }
         _ => {
             if let Some(edit) = s
@@ -965,22 +944,22 @@ fn top_level(
         })
         .cursor(Cursor::Grab)
         .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| s.drag_block(&gid, d, tx));
-        let mut menu = Menu::new(format!("handle-menu-{}", b.id))
+        let mut menu = nu::DropdownMenu::new(format!("handle-menu-{}", b.id))
             .label("Block")
             .trigger(grip)
             .open(open)
-            .placement(Placement::BottomStart)
-            .min_width(200.0)
+            .placement(nu::Placement::BottomStart)
+            .width(200.0)
+            .open_sub(s.submenu.then_some("block-turn"))
+            .on_sub(|s: &mut App, sub: Option<&str>| s.submenu = sub.is_some())
             .on_close(|s: &mut App| {
                 s.menu = None;
                 s.submenu = false;
             });
         if open {
-            for item in block_menu_items(s, &b.id) {
-                menu = menu.item(item);
-            }
+            menu = menu.items(block_menu_items(s, &b.id));
         }
-        row().gap(2.0).child(add).child(menu.build(&look.k, layer))
+        row().gap(2.0).child(add).child(menu.build(&look.t, layer))
     } else {
         el()
     };
@@ -1333,7 +1312,6 @@ fn render_block(
     look: &Look,
     layer: &mut Vec<El>,
 ) -> El {
-    let k = &look.k;
     let body = look.body();
     let mut item_row = |lead: El, t: &Text, color: Color| {
         let mut content = col()
@@ -1785,7 +1763,7 @@ fn image(s: &App, url: &str, caption: &str, look: &Look) -> El {
             .continuous_corners()
             .fill(look.wash())
             .center()
-            .child(Spinner::new().size(16.0).build(&look.k)),
+            .child(nu::AgentSpinner::new().size(16.0).build(&look.t)),
         _ => {
             return link_row(
                 if caption.is_empty() { "Image" } else { caption },
@@ -1903,14 +1881,17 @@ fn capitalise(s: &str) -> String {
 
 fn disclosure(b: &Block, open: bool, look: &Look) -> El {
     let id = b.id.clone();
-    nu::Button::icon_only(if open {
-        &icons::CARET_DOWN
-    } else {
-        &icons::CARET_RIGHT
-    }, if open { "Collapse" } else { "Expand" })
-        .variant(nu::ButtonVariant::GhostMuted)
-        .size(nu::ButtonSize::Xs)
-        .on_press(move |s: &mut App| s.toggle_block(&id))
-        .build(&look.t)
+    nu::Button::icon_only(
+        if open {
+            &icons::CARET_DOWN
+        } else {
+            &icons::CARET_RIGHT
+        },
+        if open { "Collapse" } else { "Expand" },
+    )
+    .variant(nu::ButtonVariant::GhostMuted)
+    .size(nu::ButtonSize::Xs)
+    .on_press(move |s: &mut App| s.toggle_block(&id))
+    .build(&look.t)
     .key("toggle")
 }

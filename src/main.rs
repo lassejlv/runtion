@@ -29,8 +29,8 @@ mod settings;
 mod style;
 mod tables;
 mod tabs;
-mod undo;
 mod ui;
+mod undo;
 mod updater;
 mod view;
 mod worker;
@@ -409,6 +409,10 @@ pub struct App {
     /// first press with.
     pub code_edit: Option<code::CodeEdit>,
     pub code_standin: Option<(String, TextEdit)>,
+    /// What a field typed into after its dialog or editor closed edits: nothing that's kept.
+    pub spare_edit: TextEdit,
+    /// The page icon picker's search, tab and skin tone.
+    pub emoji: notra_ui::EmojiPickerState,
     /// The table cell being written in, and the stand-in a cell takes its first press with.
     pub cell_edit: Option<tables::CellEdit>,
     pub cell_standin: Option<((String, usize), TextEdit)>,
@@ -516,6 +520,8 @@ impl App {
             asked_inline: HashSet::new(),
             code_edit: None,
             code_standin: None,
+            emoji: notra_ui::EmojiPickerState::default(),
+            spare_edit: TextEdit::new(""),
             cell_edit: None,
             cell_standin: None,
             math: rune_kit::math::Client::default(),
@@ -1914,6 +1920,34 @@ impl App {
     }
 
     /// Sets or clears the open page's emoji icon.
+    /// The Connect dialog's secret field, or a spare once the dialog is gone.
+    pub fn connect_edit(&mut self) -> &mut TextEdit {
+        if self.connect.is_some() {
+            self.connect.as_mut().map(|c| &mut c.edit).expect("open")
+        } else {
+            &mut self.spare_edit
+        }
+    }
+
+    /// The comment being edited, or a spare once it's saved.
+    pub fn comment_edit_field(&mut self) -> &mut TextEdit {
+        if self.comment_edit.is_some() {
+            self.comment_edit.as_mut().map(|(_, e)| e).expect("open")
+        } else {
+            &mut self.spare_edit
+        }
+    }
+
+    /// The page icon's picker: opens afresh on the search, or closes.
+    pub fn open_icon_picker(&mut self, open: bool) {
+        if open {
+            self.menu = None;
+        } else {
+            self.emoji.reset();
+            self.menu = Some(MenuAt::Icon);
+        }
+    }
+
     pub fn set_icon(&mut self, emoji: Option<&str>) {
         self.menu = None;
         let Some(id) = self.current.clone() else {

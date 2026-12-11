@@ -9,9 +9,7 @@ use rune::{
 };
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonMetrics, ButtonVariant, BySize, ControlSize, Dialog, IconButton,
-    IconButtonMetrics, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteFocus,
-    PaletteSeed, Placement, Skeleton, Spinner, context_menu,
+    ButtonMetrics, BySize, IconButtonMetrics, Kit, PaletteFocus, PaletteSeed, Placement,
 };
 
 use crate::icons;
@@ -24,20 +22,6 @@ const FROST: f32 = 0.3;
 const FROST_UNTINTED: f32 = 0.5;
 pub const READING_W: f32 = 720.0;
 pub const GUTTER: f32 = 56.0;
-
-/// A menu entry that shows only sometimes.
-trait ItemIf {
-    fn item_if(self, item: Option<MenuItem>) -> Self;
-}
-
-impl ItemIf for Menu {
-    fn item_if(self, item: Option<MenuItem>) -> Self {
-        match item {
-            Some(i) => self.item(i),
-            None => self,
-        }
-    }
-}
 
 /// The block types "Turn into" offers, with the API's names.
 pub const TURN_INTO: [(&str, &str); 10] = [
@@ -384,7 +368,7 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     .w_full()
                     .px(10.0)
                     .pt(6.0)
-                    .child(Skeleton::new().lines(6).build(k)),
+                    .child(nu::Shimmer::new("Loading…").build(&look.t)),
             );
         }
         Sync::Failed(e) if s.items.is_empty() => {
@@ -469,7 +453,7 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     .px(10.0)
                     .gap(8.0)
                     .center_y()
-                    .child(Spinner::new().size(14.0).build(k))
+                    .child(nu::AgentSpinner::new().size(14.0).build(&look.t))
                     .child(
                         text(format!("Updating to {v}"))
                             .font(k.ty.ui)
@@ -545,57 +529,53 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         })
         .build(k)
         .key("user");
-    let menu = Menu::new("user-menu")
+    let menu = nu::DropdownMenu::new("user-menu")
         .label("Account")
         .trigger(trigger)
         .open(open)
         .placement(Placement::TopStart)
-        .min_width(220.0)
+        .width(270.0)
         .on_close(|s: &mut App| s.menu = None)
         .item(
-            MenuItem::new("Settings")
-                .key("menu-settings")
+            nu::DropdownMenuItem::new("menu-settings", "Settings")
                 .icon(&icons::SETTINGS)
                 .shortcut(shortcut(","))
                 .on_select(|s: &mut App| s.open_settings()),
         )
         .item(
-            MenuItem::new("Translucent window")
-                .key("menu-translucent")
-                .checked(s.translucent)
+            nu::DropdownMenuItem::new("menu-translucent", "Translucent window")
+                .checkbox(s.translucent)
                 .on_select(|s: &mut App| s.toggle_translucent()),
         )
         .item(
-            MenuItem::new("Reload")
-                .key("menu-reload")
+            nu::DropdownMenuItem::new("menu-reload", "Reload")
                 .icon(&icons::ARROW_RETURN)
                 .shortcut(shortcut("R"))
                 .on_select(|s: &mut App| s.reload()),
         )
         .separator()
         .item(
-            MenuItem::new("Check for updates")
-                .key("menu-update")
-                .icon(&icons::DOWNLOAD)
-                .description(match &s.update {
-                    Update::Checking => "Checking…".to_owned(),
-                    Update::Installing(v) => format!("Updating to {v}"),
-                    Update::Ready(v) => format!("{v} is ready. Restart to use it"),
-                    Update::Failed(e) => e.clone(),
-                    _ => format!("Runtion {}", crate::updater::VERSION),
-                })
-                .on_select_tx(|s: &mut App, tx: &mut Tx| s.check_for_updates(tx.clock())),
+            nu::DropdownMenuItem::new(
+                "menu-update",
+                match &s.update {
+                    Update::Checking => "Checking for updates…".to_owned(),
+                    Update::Installing(v) => format!("Updating to {v}…"),
+                    Update::Ready(v) => format!("{v} is ready: restart to use it"),
+                    Update::Failed(_) => "Updates: try again".to_owned(),
+                    _ => format!("Check for updates ({})", crate::updater::VERSION),
+                },
+            )
+            .icon(&icons::DOWNLOAD)
+            .on_select_tx(|s: &mut App, tx: &mut Tx| s.check_for_updates(tx.clock())),
         )
         .item(
-            MenuItem::new("Install updates automatically")
-                .key("menu-auto-update")
-                .checked(s.auto_update)
+            nu::DropdownMenuItem::new("menu-auto-update", "Install updates automatically")
+                .checkbox(s.auto_update)
                 .on_select(|s: &mut App| s.toggle_auto_update()),
         )
         .separator()
         .item(
-            MenuItem::new("Open Notion")
-                .key("menu-notion")
+            nu::DropdownMenuItem::new("menu-notion", "Open Notion")
                 .icon(&icons::EXTERNAL_LINK)
                 .on_select_tx(|s: &mut App, tx: &mut Tx| {
                     s.follow_link("https://www.notion.so", tx)
@@ -603,15 +583,14 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         );
     let menu = if s.sync == Sync::Demo {
         menu.item(
-            MenuItem::new("Connect Notion…")
-                .key("menu-connect")
+            nu::DropdownMenuItem::new("menu-connect", "Connect Notion…")
                 .icon(&icons::LINK)
                 .on_select_tx(|s: &mut App, tx: &mut Tx| s.open_connect(tx)),
         )
     } else {
         menu
     };
-    let menu = menu.build(k, layer);
+    let menu = menu.build(&look.t, layer);
     footer = footer.child(menu);
     let body = sb.footer(footer).build(k);
     let at = match &s.menu {
@@ -622,20 +601,23 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         Some(MenuAt::Nav(id, _)) => Some(id.clone()),
         _ => None,
     };
-    let mut menu = context_menu("nav-menu", body, at)
+    let mut menu = nu::DropdownMenu::new("nav-menu")
+        .label("Page")
         .on_close(|s: &mut App| s.menu = None)
-        .min_width(220.0);
-    if let Some(id) = target {
+        .width(220.0);
+    if let Some(id) = target.clone() {
         let kind = s.kind_of(&id);
         let (a, b, c, d) = (id.clone(), id.clone(), id.clone(), id.clone());
         menu = menu
             .item(
-                MenuItem::new(if kind == Kind::Database {
-                    "New row"
-                } else {
-                    "New page inside"
-                })
-                .key("nav-new")
+                nu::DropdownMenuItem::new(
+                    "nav-new",
+                    if kind == Kind::Database {
+                        "New row"
+                    } else {
+                        "New page inside"
+                    },
+                )
                 .icon(&icons::PLUS)
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| {
                     let parent = if kind == Kind::Database {
@@ -647,49 +629,53 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     s.new_page_in(parent, tx);
                 }),
             )
-            .item(MenuItem::new("Rename").key("nav-rename").on_select_tx(
-                move |s: &mut App, tx: &mut Tx| {
-                    s.navigate(&b, true);
-                    s.menu = None;
-                    if s.docs.contains_key(&b) {
-                        s.start_title_edit(tx);
-                    }
-                },
-            ))
+            .item(
+                nu::DropdownMenuItem::new("nav-rename", "Rename").on_select_tx(
+                    move |s: &mut App, tx: &mut Tx| {
+                        s.navigate(&b, true);
+                        s.menu = None;
+                        if s.docs.contains_key(&b) {
+                            s.start_title_edit(tx);
+                        }
+                    },
+                ),
+            )
             .item({
                 let f = id.clone();
-                MenuItem::new(if s.is_favorite(&id) {
-                    "Remove from Favorites"
-                } else {
-                    "Add to Favorites"
-                })
-                .key("nav-favorite")
+                nu::DropdownMenuItem::new(
+                    "nav-favorite",
+                    if s.is_favorite(&id) {
+                        "Remove from Favorites"
+                    } else {
+                        "Add to Favorites"
+                    },
+                )
                 .icon(&icons::STAR)
                 .on_select(move |s: &mut App| s.toggle_favorite(&f))
             })
-            .item_if((kind == Kind::Page).then(|| {
+            .items((kind == Kind::Page).then(|| {
                 let m = id.clone();
-                MenuItem::new("Move to…")
-                    .key("nav-move")
+                nu::DropdownMenuItem::new("nav-move", "Move to…")
                     .icon(&icons::ARROW_MOVE)
                     .on_select_tx(move |s: &mut App, tx: &mut Tx| s.open_move(&m, tx))
             }))
             .item(
-                MenuItem::new("Copy link")
-                    .key("nav-copy")
+                nu::DropdownMenuItem::new("nav-copy", "Copy link")
                     .icon(&icons::LINK)
                     .on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_link(&c, tx)),
             )
             .separator()
             .item(
-                MenuItem::new("Move to trash")
-                    .key("nav-trash")
+                nu::DropdownMenuItem::new("nav-trash", "Move to trash")
                     .icon(&icons::TRASH)
-                    .danger(true)
+                    .destructive()
                     .on_select(move |s: &mut App| s.ask_trash(&d)),
             );
     }
-    menu.build(k, layer)
+    if let (Some(_), Some(at)) = (target, at) {
+        crate::ui::context(&look.t, menu, at, layer);
+    }
+    body
 }
 
 /// A workspace's tile: its initial on a rounded square, as Notion draws it.
@@ -728,21 +714,20 @@ fn workspace_switcher(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         })
         .build(k)
         .key("workspace");
-    let mut menu = Menu::new("workspace-menu")
+    let mut menu = nu::DropdownMenu::new("workspace-menu")
         .label("Workspaces")
         .trigger(trigger)
         .open(open)
         .placement(Placement::BottomStart)
-        .min_width(240.0)
+        .width(240.0)
         .on_close(|s: &mut App| s.menu = None);
     if open {
         let live = s.sync != Sync::Demo;
         for (id, ws) in &s.workspaces {
             let target = id.clone();
             menu = menu.item(
-                MenuItem::new(ws.clone())
-                    .key(format!("ws-{id}"))
-                    .checked(live && s.workspace.as_deref() == Some(id.as_str()))
+                nu::DropdownMenuItem::new(format!("ws-{id}"), ws.clone())
+                    .checkbox(live && s.workspace.as_deref() == Some(id.as_str()))
                     .on_select_tx(move |s: &mut App, tx: &mut Tx| {
                         s.switch_workspace(&target, tx.clock())
                     }),
@@ -752,29 +737,26 @@ fn workspace_switcher(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
             menu = menu.separator();
         }
         menu = menu.item(
-            MenuItem::new(if live || !s.workspaces.is_empty() {
-                "Add a workspace…"
-            } else {
-                "Connect Notion…"
-            })
-            .key("ws-add")
+            nu::DropdownMenuItem::new(
+                "ws-add",
+                if live || !s.workspaces.is_empty() {
+                    "Add a workspace…"
+                } else {
+                    "Connect Notion…"
+                },
+            )
             .icon(&icons::PLUS)
             .on_select_tx(|s: &mut App, tx: &mut Tx| s.open_connect(tx)),
         );
         if live && s.token_source == Some(crate::TokenSource::Vault) {
             menu = menu.item(
-                MenuItem::new(format!("Disconnect {name}"))
-                    .key("menu-disconnect")
-                    .description(format!(
-                        "Removes its token from {}",
-                        crate::secret::vault_name()
-                    ))
-                    .danger(true)
+                nu::DropdownMenuItem::new("menu-disconnect", format!("Disconnect {name}"))
+                    .destructive()
                     .on_select_tx(|s: &mut App, tx: &mut Tx| s.disconnect(tx.clock())),
             );
         }
     }
-    menu.build(k, layer)
+    menu.build(&look.t, layer)
 }
 
 /// The ⋯ on a sidebar row under the pointer (or whose menu is open): the row's menu, as a
@@ -862,15 +844,18 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
         if kids {
             let id = id.clone();
             trailing = trailing.child(
-                nu::Button::icon_only(if open {
-                    &icons::CHEVRON_DOWN
-                } else {
-                    &icons::CHEVRON_RIGHT
-                }, if open { "Collapse" } else { "Expand" })
-                    .variant(nu::ButtonVariant::GhostMuted)
-                    .size(nu::ButtonSize::Xs)
-                    .on_press(move |s: &mut App| s.toggle_expanded(&id))
-                    .build(&look.t)
+                nu::Button::icon_only(
+                    if open {
+                        &icons::CHEVRON_DOWN
+                    } else {
+                        &icons::CHEVRON_RIGHT
+                    },
+                    if open { "Collapse" } else { "Expand" },
+                )
+                .variant(nu::ButtonVariant::GhostMuted)
+                .size(nu::ButtonSize::Xs)
+                .on_press(move |s: &mut App| s.toggle_expanded(&id))
+                .build(&look.t)
                 .key("disclosure"),
             );
         }
@@ -886,7 +871,6 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
 }
 
 fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -> Toolbar {
-    let k = &look.k;
     let nav = row()
         .key("history")
         .gap(2.0)
@@ -921,7 +905,7 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
             row()
                 .key("busy")
                 .px(8.0)
-                .child(Spinner::new().size(14.0).build(k)),
+                .child(nu::AgentSpinner::new().size(14.0).build(&look.t)),
         );
     }
     let Some(cur) = s.current.clone() else {
@@ -961,101 +945,101 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
         cur.clone(),
         cur.clone(),
     );
-    let menu = Menu::new("page-menu")
+    let menu = nu::DropdownMenu::new("page-menu")
         .label("Page")
         .trigger(more)
         .open(open)
         .placement(Placement::BottomEnd)
-        .min_width(230.0)
+        .width(230.0)
         .on_close(|s: &mut App| s.menu = None)
         .item(
-            MenuItem::new(if kind == Kind::Database {
-                "New row"
-            } else {
-                "New page inside"
-            })
-            .key("page-new")
+            nu::DropdownMenuItem::new(
+                "page-new",
+                if kind == Kind::Database {
+                    "New row"
+                } else {
+                    "New page inside"
+                },
+            )
             .icon(&icons::PLUS)
             .shortcut(shortcut("N"))
             .on_select_tx(|s: &mut App, tx: &mut Tx| s.new_page(tx)),
         )
         .item(
-            MenuItem::new("Rename")
-                .key("page-rename")
+            nu::DropdownMenuItem::new("page-rename", "Rename")
                 .on_select_tx(|s: &mut App, tx: &mut Tx| s.start_title_edit(tx)),
         )
-        .item_if((kind == Kind::Page).then(|| {
+        .items((kind == Kind::Page).then(|| {
             let id = cur.clone();
-            MenuItem::new("Move to…")
-                .key("page-move")
+            nu::DropdownMenuItem::new("page-move", "Move to…")
                 .icon(&icons::ARROW_MOVE)
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| s.open_move(&id, tx))
         }))
         .separator()
-        .item_if((kind == Kind::Page).then(|| {
-            MenuItem::new("Default font")
-                .key("page-font-default")
-                .checked(s.current_look().font == crate::style::Font::Default)
+        .items((kind == Kind::Page).then(|| {
+            nu::DropdownMenuItem::new("page-font-default", "Default font")
+                .checkbox(s.current_look().font == crate::style::Font::Default)
                 .on_select(|s: &mut App| s.restyle(|l| l.font = crate::style::Font::Default))
         }))
-        .item_if((kind == Kind::Page).then(|| {
-            MenuItem::new("Serif")
-                .key("page-font-serif")
-                .checked(s.current_look().font == crate::style::Font::Serif)
+        .items((kind == Kind::Page).then(|| {
+            nu::DropdownMenuItem::new("page-font-serif", "Serif")
+                .checkbox(s.current_look().font == crate::style::Font::Serif)
                 .on_select(|s: &mut App| s.restyle(|l| l.font = crate::style::Font::Serif))
         }))
-        .item_if((kind == Kind::Page).then(|| {
-            MenuItem::new("Mono")
-                .key("page-font-mono")
-                .checked(s.current_look().font == crate::style::Font::Mono)
+        .items((kind == Kind::Page).then(|| {
+            nu::DropdownMenuItem::new("page-font-mono", "Mono")
+                .checkbox(s.current_look().font == crate::style::Font::Mono)
                 .on_select(|s: &mut App| s.restyle(|l| l.font = crate::style::Font::Mono))
         }))
-        .item_if((kind == Kind::Page).then(|| {
-            MenuItem::new("Small text")
-                .key("page-small")
-                .checked(s.current_look().small)
+        .items((kind == Kind::Page).then(|| {
+            nu::DropdownMenuItem::new("page-small", "Small text")
+                .checkbox(s.current_look().small)
                 .on_select(|s: &mut App| s.restyle(|l| l.small = !l.small))
         }))
-        .item_if((kind == Kind::Page).then(|| {
-            MenuItem::new("Full width")
-                .key("page-wide")
-                .checked(s.current_look().wide)
+        .items((kind == Kind::Page).then(|| {
+            nu::DropdownMenuItem::new("page-wide", "Full width")
+                .checkbox(s.current_look().wide)
                 .on_select(|s: &mut App| s.restyle(|l| l.wide = !l.wide))
         }))
-        .item_if((kind == Kind::Page).then(|| {
-            MenuItem::new("Lock page")
-                .key("page-lock")
-                .description("Stops edits here, on this computer")
-                .checked(s.current_look().locked)
+        .items((kind == Kind::Page).then(|| {
+            nu::DropdownMenuItem::new("page-lock", "Lock page")
+                .checkbox(s.current_look().locked)
                 .on_select(|s: &mut App| s.restyle(|l| l.locked = !l.locked))
         }))
         .separator()
         .item({
             let id = cur.clone();
-            MenuItem::new(if s.is_favorite(&cur) {
-                "Remove from Favorites"
-            } else {
-                "Add to Favorites"
-            })
-            .key("page-favorite")
+            nu::DropdownMenuItem::new(
+                "page-favorite",
+                if s.is_favorite(&cur) {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                },
+            )
             .icon(&icons::STAR)
             .on_select(move |s: &mut App| s.toggle_favorite(&id))
         })
+        .items(
+            s.current_doc()
+                .filter(|d| d.icon != crate::notion::Icon::None && !s.locked())
+                .map(|_| {
+                    nu::DropdownMenuItem::new("page-remove-icon", "Remove icon")
+                        .on_select(|s: &mut App| s.set_icon(None))
+                }),
+        )
         .item(
-            MenuItem::new("Copy link")
-                .key("page-copy")
+            nu::DropdownMenuItem::new("page-copy", "Copy link")
                 .icon(&icons::LINK)
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_link(&a, tx)),
         )
         .item(
-            MenuItem::new("Copy as Markdown")
-                .key("page-markdown")
+            nu::DropdownMenuItem::new("page-markdown", "Copy as Markdown")
                 .icon(&icons::COPY)
                 .on_select_tx(|s: &mut App, tx: &mut Tx| s.copy_markdown(tx)),
         )
         .item(
-            MenuItem::new("Open in Notion")
-                .key("page-open")
+            nu::DropdownMenuItem::new("page-open", "Open in Notion")
                 .icon(&icons::EXTERNAL_LINK)
                 .on_select_tx(move |s: &mut App, tx: &mut Tx| {
                     let url = s
@@ -1071,8 +1055,7 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
                 }),
         )
         .item(
-            MenuItem::new("Reload")
-                .key("page-reload")
+            nu::DropdownMenuItem::new("page-reload", "Reload")
                 .shortcut(shortcut("R"))
                 .on_select(move |s: &mut App| {
                     let _ = &c;
@@ -1082,8 +1065,7 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
     let has_cover = s.docs.get(&cur).is_some_and(|d| d.cover.is_some());
     let menu = if has_cover {
         menu.item(
-            MenuItem::new("Remove cover")
-                .key("page-cover")
+            nu::DropdownMenuItem::new("page-cover", "Remove cover")
                 .on_select(|s: &mut App| s.remove_cover()),
         )
     } else {
@@ -1092,16 +1074,15 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
     let menu = menu
         .separator()
         .item(
-            MenuItem::new("Move to trash")
-                .key("page-trash")
+            nu::DropdownMenuItem::new("page-trash", "Move to trash")
                 .icon(&icons::TRASH)
-                .danger(true)
+                .destructive()
                 .on_select(move |s: &mut App| {
                     let _ = &d;
                     s.ask_trash(&e);
                 }),
         )
-        .build(k, layer);
+        .build(&look.t, layer);
     trailing = trailing.child(menu);
     Toolbar::new()
         .leading(row().gap(8.0).center_y().min_w(0.0).child(nav).child(tabs))
@@ -1240,10 +1221,13 @@ fn tab_strip(s: &App, look: &Look, width: Option<f32>, layer: &mut Vec<El>) -> E
 
 /// A Notra tooltip over `trigger` while it's hovered: its name and its keys.
 fn tip(label: &str, keys: &str, trigger: El, look: &Look, layer: &mut Vec<El>) -> El {
-    nu::Tooltip::new(format!("tip-{}", label.to_lowercase().replace(' ', "-")), label)
-        .kbd(keys)
-        .trigger(trigger)
-        .build(&look.t, layer)
+    nu::Tooltip::new(
+        format!("tip-{}", label.to_lowercase().replace(' ', "-")),
+        label,
+    )
+    .kbd(keys)
+    .trigger(trigger)
+    .build(&look.t, layer)
 }
 
 fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
@@ -1263,8 +1247,12 @@ fn main_panel(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                 .key("doc-loading")
                 .gap(22.0)
                 .pt(4.0)
-                .child(Skeleton::new().width(320.0).height(30.0).build(k))
-                .child(Skeleton::new().lines(7).build(k)),
+                .child(
+                    nu::Shimmer::new("Opening…")
+                        .font(look.t.ty.lg)
+                        .build(&look.t),
+                )
+                .child(el()),
         ),
     };
     let nested = s
@@ -1381,7 +1369,6 @@ pub fn reading_column_wide(band: Option<El>, inner: El, wide: bool) -> El {
 }
 
 fn problem(msg: &str, look: &Look) -> El {
-    let k = &look.k;
     reading_column(
         col()
             .key("problem")
@@ -1420,7 +1407,9 @@ fn comments_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         .pt(16.0)
         .pb(8.0);
     match s.comments.get(&page) {
-        None | Some(Comments::Loading) => list = list.child(Skeleton::new().lines(3).build(k)),
+        None | Some(Comments::Loading) => {
+            list = list.child(nu::Shimmer::new("Loading comments…").build(&look.t))
+        }
         Some(Comments::Failed(e)) => {
             let hint = if e.contains("capabilit") || e.contains("permission") || e.contains("403") {
                 "Give the integration the Read comments and Insert comments capabilities in Notion's integration settings."
@@ -1449,20 +1438,16 @@ fn comments_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
         .padding(12.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], look.line())
         .child(
-            text_input(&s.comment_draft, look.style(14.0, 21.0, 400.0))
-                .key("comment-draft")
-                .w_full()
-                .min_h(40.0)
-                .padding(10.0)
-                .radius(10.0)
-                .continuous_corners()
-                .fill(look.wash())
-                .color(look.text())
-                .caret(look.fg(1.0), look.fg(0.18))
-                .placeholder("Add a comment…", look.faint())
+            nu::Textarea::new(&s.comment_draft)
+                .rows(1, 6)
+                .min_height(40.0)
+                .return_submits(true)
+                .placeholder("Add a comment…")
                 .label("Add a comment")
                 .on_edit(|s: &mut App| &mut s.comment_draft)
-                .on_submit(|s: &mut App, tx: &mut Tx| s.send_comment(tx.clock())),
+                .on_submit(|s: &mut App, tx: &mut Tx| s.send_comment(tx.clock()))
+                .build(&look.t)
+                .key("comment-draft"),
         );
     col()
         .key("comments")
@@ -1549,49 +1534,49 @@ fn comment_row(s: &App, c: &crate::notion::Comment, look: &Look, layer: &mut Vec
             })
             .build(&look.t)
             .key("comment-actions");
-        let mut menu = Menu::new(format!("comment-menu-{}", c.id))
+        let mut menu = nu::DropdownMenu::new(format!("comment-menu-{}", c.id))
             .label("Comment")
             .trigger(button)
             .open(open)
             .placement(Placement::BottomEnd)
-            .min_width(160.0)
+            .width(160.0)
             .on_close(|s: &mut App| s.menu = None);
         if open {
             menu = menu
                 .item(
-                    MenuItem::new("Edit")
-                        .key("comment-edit")
+                    nu::DropdownMenuItem::new("comment-edit", "Edit")
                         .icon(&icons::EDIT)
                         .on_select(move |s: &mut App| s.edit_comment(&eid)),
                 )
                 .item(
-                    MenuItem::new("Delete")
-                        .key("comment-delete")
+                    nu::DropdownMenuItem::new("comment-delete", "Delete")
                         .icon(&icons::TRASH)
-                        .danger(true)
+                        .destructive()
                         .on_select(move |s: &mut App| s.delete_comment(&did)),
                 );
         }
-        menu.build(k, layer)
+        menu.build(&look.t, layer)
     } else {
         el().h(24.0)
     };
     let editing = s.comment_edit.as_ref().filter(|(id, _)| *id == c.id);
     let content = match editing {
-        Some((_, edit)) => text_input(edit, body)
-            .key("comment-editor")
-            .w_full()
-            .min_h(40.0)
-            .padding(10.0)
-            .radius(10.0)
-            .continuous_corners()
-            .fill(look.wash())
-            .color(look.text())
-            .caret(look.fg(1.0), look.fg(0.18))
+        Some((_, edit)) => nu::Textarea::new(edit)
+            .rows(1, 8)
+            .min_height(40.0)
+            .return_submits(true)
             .label("Edit comment")
-            .on_edit_opt(|s: &mut App| s.comment_edit.as_mut().map(|(_, e)| e))
+            .on_edit(App::comment_edit_field)
             .on_submit(|s: &mut App, _: &mut Tx| s.save_comment_edit())
-            .on_escape(|s: &mut App, _: &mut Tx| s.comment_edit = None),
+            .on_key(|s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+                if ev.key != rune::Key::Escape {
+                    return false;
+                }
+                s.comment_edit = None;
+                true
+            })
+            .build(&look.t)
+            .key("comment-editor"),
         None => crate::blocks::rich_text(&c.text, body, look.text(), look).selectable(true),
     };
     let hid = c.id.clone();
@@ -1630,7 +1615,6 @@ fn comment_row(s: &App, c: &crate::notion::Comment, look: &Look, layer: &mut Vec
 /// properties on one value column (each editable in place), its text, and a way to open it
 /// as a full page.
 fn peek_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
-    let k = &look.k;
     let Some(id) = s.peek.clone() else {
         return el();
     };
@@ -1669,7 +1653,7 @@ fn peek_pane(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
             .w_full()
             .h_full()
             .child(bar)
-            .child(body.child(Skeleton::new().lines(5).build(k)));
+            .child(body.child(nu::Shimmer::new("Loading…").build(&look.t)));
     };
     let title = if d.title.trim().is_empty() {
         "Untitled".to_owned()
@@ -1824,15 +1808,14 @@ fn connect_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         })
         .build(&look.t)
         .key("connect-open");
-    let field = rune_kit::TextInput::new(&c.edit)
+    let field = nu::Input::new(&c.edit)
         .placeholder("ntn_…")
         .label("Integration secret")
-        .secure()
-        .width(None)
+        .secure(true)
         .disabled(c.checking)
-        .on_edit_opt(|s: &mut App| s.connect.as_mut().map(|c| &mut c.edit))
+        .on_edit(App::connect_edit)
         .on_submit(|s: &mut App, _: &mut Tx| s.submit_connect())
-        .build(k)
+        .build(&look.t)
         .key("connect-token");
     let mut body = col()
         .key("connect-body")
@@ -1879,33 +1862,18 @@ fn connect_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .width(480.0)
         .on_close(|s: &mut App| s.connect = None)
         .body(body)
-                .action(nu::Button::new("Cancel")
+        .action(
+            nu::Button::new("Cancel")
                 .variant(nu::ButtonVariant::Ghost)
                 .on_press(|s: &mut App| s.connect = None)
                 .build(&look.t)
-                .key("connect-cancel"),)
+                .key("connect-cancel"),
+        )
         .action(connect)
         .build(&look.t, layer);
 }
 
-/// The kit with its contrast button turned solid red: destructive confirms are filled, not ghost.
-fn danger_kit(look: &Look) -> Kit {
-    let mut k = look.k.clone();
-    let red = look.tint(Tint::Red);
-    let red = if look.dark {
-        oklch(0.62, 0.19, 25.0)
-    } else {
-        red
-    };
-    k.c.bg_contrast = red;
-    k.c.contrast_hover = Color::WHITE.alpha(0.10);
-    k.c.contrast_pressed = Color::BLACK.alpha(0.10);
-    k.c.text_contrast = Color::WHITE;
-    k
-}
-
 fn trash_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
-    let k = &look.k;
     let Some(id) = &s.confirm_trash else { return };
     let title = s
         .item(id)
@@ -1925,21 +1893,24 @@ fn trash_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .open(true)
         .width(420.0)
         .on_close(|s: &mut App| s.confirm_trash = None)
-                .action(nu::Button::new("Cancel")
+        .action(
+            nu::Button::new("Cancel")
                 .variant(nu::ButtonVariant::Ghost)
                 .on_press(|s: &mut App| s.confirm_trash = None)
                 .build(&look.t)
-                .key("trash-cancel"),)
-        .action(nu::Button::new("Move to trash")
+                .key("trash-cancel"),
+        )
+        .action(
+            nu::Button::new("Move to trash")
                 .variant(nu::ButtonVariant::Destructive)
                 .on_press_tx(|s: &mut App, tx: &mut Tx| s.trash(tx.clock()))
                 .build(&look.t)
-                .key("trash-confirm"),)
+                .key("trash-confirm"),
+        )
         .build(&look.t, layer);
 }
 
 fn delete_property_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
-    let k = &look.k;
     let name = match (s.confirm_prop, s.current_doc().map(|d| &d.body)) {
         (Some(i), Some(Body::Database { columns, .. })) => columns.get(i).map(|c| c.name.clone()),
         _ => None,
@@ -1953,21 +1924,24 @@ fn delete_property_dialog(s: &App, look: &Look, layer: &mut Vec<El>) {
         .open(true)
         .width(420.0)
         .on_close(|s: &mut App| s.confirm_prop = None)
-                .action(nu::Button::new("Cancel")
+        .action(
+            nu::Button::new("Cancel")
                 .variant(nu::ButtonVariant::Ghost)
                 .on_press(|s: &mut App| s.confirm_prop = None)
                 .build(&look.t)
-                .key("prop-delete-cancel"),)
-        .action(nu::Button::new("Delete property")
+                .key("prop-delete-cancel"),
+        )
+        .action(
+            nu::Button::new("Delete property")
                 .variant(nu::ButtonVariant::Destructive)
                 .on_press(|s: &mut App| s.delete_column())
                 .build(&look.t)
-                .key("prop-delete-confirm"),)
+                .key("prop-delete-confirm"),
+        )
         .build(&look.t, layer);
 }
 
 fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
-    let k = &look.k;
     let Some(p) = &s.palette else { return };
     let results = s.palette_results();
     let field = text_input(&p.query, look.style(17.0, 24.0, 400.0))
@@ -2041,16 +2015,16 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
             trail
         };
         let trail = s.palette_snippet(&item.id).unwrap_or(trail);
-        let mut r = row()
+        let mut r = look
+            .t
+            .corner(row(), 10.0)
             .key(format!("palette-{}", item.id))
             .w_full()
             .h(40.0)
             .px(10.0)
             .gap(10.0)
             .center_y()
-            .radius(10.0)
-            .continuous_corners()
-            .hover_fill(look.wash())
+            .hover_fill(look.t.c.shell)
             .cursor(Cursor::Pointer)
             .role("option")
             .label(item.title_or_untitled().to_owned())
@@ -2084,7 +2058,7 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
                 },
             );
         if i == p.cursor() {
-            r = r.fill(look.selected());
+            r = r.fill(look.t.c.shell);
         }
         list = list.child(r);
     }
@@ -2096,35 +2070,35 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
         .gap(14.0)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], look.line())
-        .child(
-            text("↑↓ to move")
-                .font(look.style(12.0, 16.0, 400.0))
-                .color(look.faint()),
-        )
-        .child(
-            text("Return to open")
-                .font(look.style(12.0, 16.0, 400.0))
-                .color(look.faint()),
-        )
-        .child(
-            text("Esc to close")
-                .font(look.style(12.0, 16.0, 400.0))
-                .color(look.faint()),
+        .children(
+            [
+                ("↑↓", "to move"),
+                ("Return", "to open"),
+                ("Esc", "to close"),
+            ]
+            .map(|(keys, what)| {
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(nu::Kbd::new(keys).build(&look.t))
+                    .child(
+                        text(what)
+                            .font(look.style(12.0, 16.0, 400.0))
+                            .color(look.faint()),
+                    )
+            }),
         );
-    Dialog::new("palette", "Search")
-        .header(false)
+    nu::Dialog::new("palette")
+        .close_button(false)
         .open(true)
         .width(620.0)
-        .fit()
-        .body_padded(false)
-        .click_outside(true)
         .on_close(|s: &mut App| s.palette = None)
-        .child(col().w_full().child(bar).child(list).child(foot))
-        .build(k, layer);
+        .body(col().w_full().child(bar).child(list).child(foot))
+        .build(&look.t, layer);
 }
 
 /// The block context menu's entries, with "Turn into" as a submenu.
-pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
+pub fn block_menu_items(s: &App, block: &str) -> Vec<nu::DropdownMenuItem> {
     let turnable = s
         .current_doc()
         .and_then(|d| match &d.body {
@@ -2138,25 +2112,18 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
         .unwrap_or(false);
     let mut items = Vec::new();
     if turnable {
-        let entries = TURN_INTO
+        let entries: Vec<nu::DropdownMenuItem> = TURN_INTO
             .iter()
             .map(|(label, kind)| {
                 let (id, kind) = (block.to_owned(), *kind);
-                MenuEntry::item(
-                    MenuItem::new(*label)
-                        .key(format!("into-{kind}"))
-                        .on_select_tx(move |s: &mut App, tx: &mut Tx| {
-                            s.turn_into(&id, kind, tx.clock());
-                        }),
+                nu::DropdownMenuItem::new(format!("into-{kind}"), *label).on_select_tx(
+                    move |s: &mut App, tx: &mut Tx| {
+                        s.turn_into(&id, kind, tx.clock());
+                    },
                 )
             })
             .collect();
-        items.push(
-            MenuItem::new("Turn into")
-                .key("block-turn")
-                .submenu(entries, s.submenu)
-                .on_submenu(|s: &mut App, open| s.submenu = open),
-        );
+        items.push(nu::DropdownMenuItem::new("block-turn", "Turn into").submenu(entries));
     }
     let copyable = s
         .current_doc()
@@ -2170,32 +2137,28 @@ pub fn block_menu_items(s: &App, block: &str) -> Vec<MenuItem> {
     if copyable {
         let id = block.to_owned();
         items.push(
-            MenuItem::new("Duplicate")
-                .key("block-duplicate")
+            nu::DropdownMenuItem::new("block-duplicate", "Duplicate")
                 .icon(&icons::COPY)
                 .on_select(move |s: &mut App| s.duplicate_block(&id)),
         );
     }
     let id = block.to_owned();
     items.push(
-        MenuItem::new("Comment")
-            .key("block-comment")
+        nu::DropdownMenuItem::new("block-comment", "Comment")
             .icon(&icons::COMMENT)
             .on_select_tx(move |s: &mut App, tx: &mut Tx| s.comment_on_block(&id, tx)),
     );
     let id = block.to_owned();
     items.push(
-        MenuItem::new("Copy link to block")
-            .key("block-link")
+        nu::DropdownMenuItem::new("block-link", "Copy link to block")
             .icon(&icons::LINK)
             .on_select_tx(move |s: &mut App, tx: &mut Tx| s.copy_block_link(&id, tx)),
     );
     let id = block.to_owned();
     items.push(
-        MenuItem::new("Delete")
-            .key("block-delete")
+        nu::DropdownMenuItem::new("block-delete", "Delete")
             .icon(&icons::TRASH)
-            .danger(true)
+            .destructive()
             .on_select(move |s: &mut App| s.delete_block(&id)),
     );
     items

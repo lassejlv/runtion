@@ -89,14 +89,15 @@ cargo run -- --snap out/page.png --scene page --theme dark --scale 2
 cargo run -- --script scripts/search-open.json --snap out/after.png --at mark:end
 ```
 
-Rune is pre-release: every Rune crate and the `[patch.crates-io]` table pin `dev` at `7415d79` (2026-12-11), the commit Notra UI is built against. Icons are [Lunicons](https://lunicons.app); `lunicons add <name> --format svg --dir assets/icons --size 16 --stroke 1.5`, then `python3 scripts/icons.py`.
+Rune is pre-release: every Rune crate and the `[patch.crates-io]` table pin `dev` at `7415d79` (2026-12-11), the commit Notra UI is built against. The controls (buttons, menus, dialogs, inputs, switches, segmented controls, tooltips, the emoji picker) are [Notra UI](https://ui.usenotra.com)'s, through [notra-ui-rune](https://github.com/lassejlv/notra-ui-rune), in Runtion's own colours (`notra_theme` in `src/view.rs`); `src/ui.rs` draws Notra's popup card and rows for the pickers Notra has no component for. The sidebar, the window's layout and the page itself are Runtion's. Icons are [Lunicons](https://lunicons.app); `lunicons add <name> --format svg --dir assets/icons --size 16 --stroke 1.5`, then `python3 scripts/icons.py`.
 
 | File | What's in it |
 | --- | --- |
 | `src/main.rs` | State, every action, sync, shortcuts, scenes |
 | `src/notion.rs` | The Notion API: reading blocks and databases, every write |
 | `src/worker.rs` | Background reads, and the one ordered writer thread |
-| `src/cache.rs` | The offline copy on disk |
+| `src/cache.rs` | The offline copy on disk, and images |
+| `src/ui.rs` | Notra's popup card and rows for pickers with a search or a form |
 | `src/updater.rs` | Finding, checking and installing a newer release |
 | `src/secret.rs` | The token in the OS vault |
 | `packaging/` | macOS signing, notarization and DMG scripts, app icon, Info.plist |

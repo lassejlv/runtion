@@ -1,10 +1,7 @@
 //! A database as a table: filter, sort by any column, open a row, add a row.
 
 use notra_ui as nu;
-use rune::{Color, Cursor, El, Tx, col, el, icon, row, spacer, text, text_input};
-use rune_kit::{
-    Button, ButtonVariant, Menu, MenuEntry, MenuItem, Placement, Popover, SegmentedControl,
-};
+use rune::{Color, Cursor, El, Tx, col, el, icon, row, spacer, text};
 
 use crate::App;
 use crate::blocks::{cell, database_header};
@@ -568,14 +565,17 @@ fn column_menu(s: &App, i: usize, c: &Column, trigger: El, look: &Look, layer: &
                 Some(crate::ui::glyph(t, kind_icon(&c.kind))),
                 None,
             )
-            .child(icon(
-                if s.db.type_open {
-                    &icons::CHEVRON_DOWN
-                } else {
-                    &icons::CHEVRON_RIGHT
-                },
-                14.0,
-            ).color(t.c.muted_foreground))
+            .child(
+                icon(
+                    if s.db.type_open {
+                        &icons::CHEVRON_DOWN
+                    } else {
+                        &icons::CHEVRON_RIGHT
+                    },
+                    14.0,
+                )
+                .color(t.c.muted_foreground),
+            )
             .on_press(|s: &mut App| s.db.type_open = !s.db.type_open),
         );
         if s.db.type_open {
@@ -852,15 +852,17 @@ fn rules_row(s: &App, columns: &[Column], look: &Look, layer: &mut Vec<El>) -> E
                 tx.focus("rule-value", false);
             }
         });
-        line = line.child(crate::ui::Pop::new(format!("rule-pop-{i}"), open).build(
-            &look.t,
-            pill,
-            crate::ui::list()
-                .w(280.0)
-                .child(rule_editor(s, i, rule, column, look)),
-            |s: &mut App| s.close_filter(),
-            layer,
-        ));
+        line = line.child(
+            crate::ui::Pop::new(format!("rule-pop-{i}"), open).build(
+                &look.t,
+                pill,
+                crate::ui::list()
+                    .w(280.0)
+                    .child(rule_editor(s, i, rule, column, look)),
+                |s: &mut App| s.close_filter(),
+                layer,
+            ),
+        );
     }
     line.child(
         row()
@@ -1318,7 +1320,7 @@ fn view_tabs(
         );
     }
     if s.view_loading {
-        tabs = tabs.child(rune_kit::Spinner::new().size(12.0).build(k).ml(6.0));
+        tabs = tabs.child(nu::AgentSpinner::new().size(12.0).build(&look.t).ml(6.0));
     }
     col().key("db-views-scroll").w_full().child(tabs).scroll_x()
 }

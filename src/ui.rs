@@ -13,7 +13,10 @@ const CARD_RADIUS: f32 = 14.0;
 pub fn card(t: &Theme, content: El) -> El {
     let c = &t.c;
     let e = t
-        .corner(content.fill(c.panel).border(1.0, c.panel_border), CARD_RADIUS)
+        .corner(
+            content.fill(c.panel).border(1.0, c.panel_border),
+            CARD_RADIUS,
+        )
         .box_shadow(shadow(0.0, 0.0, 2.0, c.shell))
         .box_shadow(shadow(0.0, 0.0, 3.0, c.shell_border));
     if t.dark {
@@ -31,7 +34,13 @@ pub fn list() -> El {
 }
 
 /// A row that can be chosen: its icon or mark, its label, and a check when it's the one.
-pub fn item(t: &Theme, key: impl Into<String>, label: impl Into<String>, lead: Option<El>, on: Option<bool>) -> El {
+pub fn item(
+    t: &Theme,
+    key: impl Into<String>,
+    label: impl Into<String>,
+    lead: Option<El>,
+    on: Option<bool>,
+) -> El {
     let label = label.into();
     let mut e = t
         .corner(
@@ -55,7 +64,12 @@ pub fn item(t: &Theme, key: impl Into<String>, label: impl Into<String>, lead: O
         e = e.child(row().w(16.0).center().child(l));
     }
     e = e
-        .child(text(label).font(t.ty.sm).color(t.c.popover_foreground).truncate())
+        .child(
+            text(label)
+                .font(t.ty.sm)
+                .color(t.c.popover_foreground)
+                .truncate(),
+        )
         .child(spacer());
     if let Some(on) = on {
         e = e.checked(on).child(
@@ -91,7 +105,9 @@ pub fn danger_item(t: &Theme, key: impl Into<String>, label: &str, g: &'static I
 
 /// A row's 16-point icon, muted.
 pub fn glyph(t: &Theme, g: &'static Icon) -> El {
-    icon(g, 16.0).color(t.c.muted_foreground).group_color(t.c.foreground)
+    icon(g, 16.0)
+        .color(t.c.muted_foreground)
+        .group_color(t.c.foreground)
 }
 
 /// A hairline between groups of rows.
@@ -99,13 +115,19 @@ pub fn separator(t: &Theme) -> El {
     el().h(1.0).mx(6.0).my(3.0).fill(t.c.row_border)
 }
 
-/// A small heading over a group of rows.
-pub fn label(t: &Theme, s: &str) -> El {
-    row().pl(10.0).h(24.0).center_y().child(
-        text(s.to_owned())
-            .font(notra_ui::medium(t.ty.xs2))
-            .color(t.c.muted_foreground),
-    )
+/// Notra's dropdown menu opened at a window point, as a right-click opens a context menu.
+pub fn context(
+    t: &Theme,
+    menu: notra_ui::DropdownMenu,
+    at: rune::PointerPress,
+    layer: &mut Vec<El>,
+) {
+    let anchor = menu
+        .trigger(el().size(1.0, 1.0))
+        .open(true)
+        .build(t, layer)
+        .pin(Some(at.x), Some(at.y), None, None);
+    layer.push(anchor);
 }
 
 /// A card that opens from a trigger while `open`: under it unless placed otherwise. A press

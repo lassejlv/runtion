@@ -762,6 +762,51 @@ fn the_tab_bar_plus_starts_a_new_page_in_a_new_tab() {
 }
 
 #[test]
+fn a_sidebar_row_has_a_menu_on_hover_that_adds_a_favorite() {
+    let mut rt = runtime();
+    assert!(rt.find("nav-more").is_none());
+    hover(&mut rt, "nav-recipes");
+    tap(&mut rt, "nav-more");
+    assert!(matches!(&rt.state.menu, Some(MenuAt::Nav(id, _)) if id == "recipes"));
+    tap(&mut rt, "nav-favorite");
+    assert_eq!(rt.state.favorites, ["recipes"]);
+    assert!(
+        rt.find("fav-recipes").is_some(),
+        "Favorites shows at the top"
+    );
+    tap(&mut rt, "fav-recipes");
+    assert_eq!(rt.state.current.as_deref(), Some("recipes"));
+}
+
+#[test]
+fn move_to_puts_a_page_inside_another() {
+    let mut rt = runtime();
+    hover(&mut rt, "nav-recipes");
+    tap(&mut rt, "nav-more");
+    tap(&mut rt, "nav-move");
+    assert!(
+        rt.state
+            .palette
+            .as_ref()
+            .is_some_and(|p| p.moving.is_some())
+    );
+    rt.paste("trip");
+    settle(&mut rt);
+    let options: Vec<String> = rt
+        .state
+        .palette_results()
+        .iter()
+        .map(|i| i.id.clone())
+        .collect();
+    assert!(!options.contains(&"recipes".to_owned()), "not into itself");
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(
+        rt.state.item("recipes").map(|i| i.parent.clone()),
+        Some(notion::Parent::Page("trip".into()))
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1322,6 +1367,13 @@ fn live_writes_round_trip() {
                 .find(|b| b.id == todo.id)
                 .is_some_and(|t| t.children.iter().any(|b| b.id == nested.id)),
             "a block appended to a to-do sits inside it"
+        );
+        let inner = c.create_page(&Parent::Page(host.id.clone()), "title", "Runtion move test")?;
+        c.move_page(&inner.id, &page.id)?;
+        assert_eq!(
+            c.parent_of(&inner.id)?,
+            Parent::Page(page.id.clone()),
+            "the page moved inside"
         );
         match c.add_comment(&page.id, "From the test") {
             Ok(made) => {

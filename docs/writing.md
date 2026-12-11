@@ -82,6 +82,10 @@ Moving works the same way as turning into: the block is written again where you 
 
 The bar at the top holds a tab per open page. Each keeps its own page and its own back and forward. **+** at the end of the bar (Ctrl/⌘ T) makes a new page inside the one that's open and shows it in a new tab. If you close that tab while the page is still untitled and empty, the page goes to the trash. Ctrl/⌘-click a page in the sidebar or a link to open it in a new tab. Ctrl/⌘ W closes a tab, and Ctrl Tab moves between them. The tabs you had open come back the next time you start Runtion.
 
+## The sidebar
+
+Hover a page in the sidebar for its **⋯** (or right-click it): new page inside, rename, **Add to Favorites**, **Move to…**, copy link, move to trash. Favorites sit at the top of the sidebar, in the order you add them, and stay on this computer. **Move to…** lists the pages it can go into; pick one and the page moves there, in Notion too. Databases can't be moved through the API.
+
 ## Pages
 
 - **New page**: Ctrl N (⌘N on macOS) makes an untitled page inside the one you're on, with its title ready to type. On a database it adds a row. You can also right-click a page in the sidebar → **New page inside**.

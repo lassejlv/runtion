@@ -1447,6 +1447,23 @@ impl Client {
         }
     }
 
+    /// Where page `id` sits now.
+    #[cfg(test)]
+    pub fn parent_of(&self, id: &str) -> Result<Parent, String> {
+        let v = self.send("GET", &format!("pages/{id}"), None)?;
+        Ok(Parent::parse(&v["parent"]))
+    }
+
+    /// Moves page `id` into page `to`.
+    pub fn move_page(&self, id: &str, to: &str) -> Result<(), String> {
+        self.send(
+            "POST",
+            &format!("pages/{id}/move"),
+            Some(json!({ "parent": { "type": "page_id", "page_id": to } })),
+        )
+        .map(drop)
+    }
+
     /// Brings a deleted block back, where it was and with its children.
     pub fn restore_block(&self, block: &str) -> Result<(), String> {
         self.send(

@@ -12,6 +12,11 @@ pub static ALIGN_LEFT: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21"/> <path d="M3 10H15"/> <path d="M3 14H21"/> <path d="M3 18H13"/></g>"#,
 };
+pub static ARROW_MOVE: Icon = Icon {
+    name: "lunicons-arrow-move",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4V20"/> <path d="M4 12H20"/> <path d="M9 6L12 3L15 6"/> <path d="M18 9L21 12L18 15"/> <path d="M15 18L12 21L9 18"/> <path d="M6 15L3 12L6 9"/></g>"#,
+};
 pub static ARROW_RETURN: Icon = Icon {
     name: "lunicons-arrow-return",
     view: 24.0,
@@ -191,6 +196,11 @@ pub static SORT_DESCENDING: Icon = Icon {
     name: "lunicons-sort-descending",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20L7 4"/> <path d="M4 7L7 4L10 7"/> <path d="M14 18L16 18"/> <path d="M14 12L18 12"/> <path d="M14 6L20 6"/></g>"#,
+};
+pub static STAR: Icon = Icon {
+    name: "lunicons-star",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.16 4.82L14.77 8.01A1 1 0 0 0 15.51 8.55L19.04 9.09A1.3 1.3 0 0 1 19.76 11.3L17.22 13.81A1 1 0 0 0 16.93 14.69L17.52 18.21A1.3 1.3 0 0 1 15.64 19.58L12.46 17.94A1 1 0 0 0 11.54 17.94L8.36 19.58A1.3 1.3 0 0 1 6.48 18.21L7.07 14.69A1 1 0 0 0 6.78 13.81L4.24 11.3A1.3 1.3 0 0 1 4.96 9.09L8.49 8.55A1 1 0 0 0 9.23 8.01L10.84 4.82A1.3 1.3 0 0 1 13.16 4.82Z"/></g>"#,
 };
 pub static STRIKETHROUGH: Icon = Icon {
     name: "lunicons-strikethrough",

@@ -72,6 +72,8 @@ pub enum Load {
 
 pub struct Palette {
     pub query: TextEdit,
+    /// "Move to": the page being moved, and the palette lists where it can go.
+    pub moving: Option<String>,
     cursor: usize,
     /// The query the cursor was moved for; typing puts the cursor back on the first result.
     cursor_for: String,
@@ -83,6 +85,7 @@ impl Palette {
         query.focused = true;
         Palette {
             query,
+            moving: None,
             cursor: 0,
             cursor_for: String::new(),
         }
@@ -250,6 +253,10 @@ pub struct App {
     /// The tabs, each with a page and its own history.
     pub tabs: tabs::Tabs,
     pub hover_tab: Option<String>,
+    /// The sidebar row under the pointer, which shows its ⋯.
+    pub hover_nav: Option<String>,
+    /// Pages pinned to the top of the sidebar.
+    pub favorites: Vec<String>,
     /// Undo and redo across the page's blocks.
     pub history: undo::History,
     /// How many times the view has run: the steps one input records undo together.
@@ -335,6 +342,8 @@ impl App {
             standin: None,
             tabs: tabs::Tabs::default(),
             hover_tab: None,
+            hover_nav: None,
+            favorites: Vec::new(),
             history: undo::History::default(),
             view_runs: std::cell::Cell::new(0),
             drag: None,
@@ -398,6 +407,7 @@ impl App {
         if let Some(w) = prefs.get::<f32>("sidebar") {
             s.sidebar = PaneState::new(w).range(200.0, 420.0);
         }
+        s.favorites = prefs.get("favorites").unwrap_or_default();
         s.prefs = prefs;
         s
     }
@@ -1395,11 +1405,58 @@ impl App {
         tx.focus("palette-query", false);
     }
 
+    /// "Move to": the palette lists the pages `id` can move into.
+    pub fn open_move(&mut self, id: &str, tx: &mut Tx) {
+        self.menu = None;
+        self.commit_edit();
+        let mut p = Palette::new("");
+        p.moving = Some(id.to_owned());
+        self.palette = Some(p);
+        tx.focus("palette-query", false);
+    }
+
+    /// Whether `target` can take page `id`: a page, not `id` itself or one inside it.
+    fn can_move_into(&self, id: &str, target: &Item) -> bool {
+        target.kind == Kind::Page
+            && target.id != id
+            && !self.ancestors(&target.id).iter().any(|a| a.id == id)
+            && self
+                .item(id)
+                .is_some_and(|i| i.parent != Parent::Page(target.id.clone()))
+    }
+
+    /// Moves page `id` into page `to`, here and in Notion.
+    pub fn move_page(&mut self, id: &str, to: &str) {
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
+            return;
+        };
+        item.parent = Parent::Page(to.to_owned());
+        self.expanded.insert(to.to_owned());
+        self.send(Job::MovePage {
+            id: id.to_owned(),
+            to: to.to_owned(),
+        });
+    }
+
     /// What the palette lists for its query: every page and database whose title holds each word.
     pub fn palette_results(&self) -> Vec<&Item> {
         let Some(p) = &self.palette else {
             return Vec::new();
         };
+        if let Some(moving) = p.moving.clone() {
+            let q = p.query.text.trim().to_lowercase();
+            let words: Vec<&str> = q.split_whitespace().collect();
+            return self
+                .items
+                .iter()
+                .filter(|i| self.can_move_into(&moving, i))
+                .filter(|i| {
+                    let t = i.title_or_untitled().to_lowercase();
+                    words.iter().all(|w| t.contains(w))
+                })
+                .take(8)
+                .collect();
+        }
         let q = p.query.text.trim().to_lowercase();
         if q.is_empty() {
             let mut seen = HashSet::new();
@@ -1443,10 +1500,27 @@ impl App {
             return;
         };
         let id = self.palette_results().get(cursor).map(|i| i.id.clone());
-        self.palette = None;
-        if let Some(id) = id {
-            self.navigate(&id, true);
+        let moving = self.palette.take().and_then(|p| p.moving);
+        match (id, moving) {
+            (Some(to), Some(page)) => self.move_page(&page, &to),
+            (Some(id), None) => self.navigate(&id, true),
+            _ => {}
         }
+    }
+
+    /// Pages kept at the top of the sidebar, in the order they were added.
+    pub fn is_favorite(&self, id: &str) -> bool {
+        self.favorites.iter().any(|f| f == id)
+    }
+
+    pub fn toggle_favorite(&mut self, id: &str) {
+        self.menu = None;
+        if self.is_favorite(id) {
+            self.favorites.retain(|f| f != id);
+        } else {
+            self.favorites.push(id.to_owned());
+        }
+        let _ = self.prefs.set("favorites", &self.favorites);
     }
 
     pub fn palette_move(&mut self, delta: isize) {

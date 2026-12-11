@@ -48,6 +48,11 @@ pub enum Job {
     Delete {
         block: String,
     },
+    /// Moves a page into another page.
+    MovePage {
+        id: String,
+        to: String,
+    },
     /// Uploads a pasted image and puts it in an image block inside `parent` at `at`.
     UploadImage {
         page: String,
@@ -187,6 +192,7 @@ impl Job {
                 | Job::Delete { .. }
                 | Job::RestoreBlock { .. }
                 | Job::UploadImage { .. }
+                | Job::MovePage { .. }
                 | Job::CreatePage { .. }
                 | Job::Rename { .. }
                 | Job::Trash { .. }
@@ -247,6 +253,10 @@ impl Job {
             },
             Job::Delete { block } => Job::Delete { block: r(block) },
             Job::RestoreBlock { id } => Job::RestoreBlock { id: r(id) },
+            Job::MovePage { id, to } => Job::MovePage {
+                id: r(id),
+                to: r(to),
+            },
             Job::UploadImage {
                 page,
                 parent,
@@ -491,6 +501,7 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
         },
         Job::Delete { block } => client.delete_block(&block).err().and_then(failed),
         Job::RestoreBlock { id } => client.restore_block(&id).err().and_then(failed),
+        Job::MovePage { id, to } => client.move_page(&id, &to).err().and_then(failed),
         Job::UploadImage {
             page,
             parent,

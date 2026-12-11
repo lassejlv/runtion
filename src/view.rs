@@ -6,7 +6,7 @@ use rune::{
     Color, Cursor, Cx, El, SystemMaterial, Tx, WindowBackdrop, col, el, icon, oklch, row, spacer,
     text, text_input,
 };
-use rune_kit::shell::{Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
+use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
     Button, ButtonMetrics, ButtonVariant, BySize, ControlSize, Dialog, IconButton,
     IconButtonMetrics, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, PaletteFocus,
@@ -23,6 +23,20 @@ const FROST: f32 = 0.3;
 const FROST_UNTINTED: f32 = 0.5;
 pub const READING_W: f32 = 720.0;
 pub const GUTTER: f32 = 56.0;
+
+/// A menu entry that shows only sometimes.
+trait ItemIf {
+    fn item_if(self, item: Option<MenuItem>) -> Self;
+}
+
+impl ItemIf for Menu {
+    fn item_if(self, item: Option<MenuItem>) -> Self {
+        match item {
+            Some(i) => self.item(i),
+            None => self,
+        }
+    }
+}
 
 /// The block types "Turn into" offers, with the API's names.
 pub const TURN_INTO: [(&str, &str); 10] = [
@@ -319,10 +333,22 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
             );
         }
         _ => {
-            let mut rows = Vec::new();
-            tree_rows(s, None, 0, look, &mut rows);
-            for r in rows {
-                sb = sb.child(r);
+            let favorites = favorite_rows(s, look);
+            if !favorites.is_empty() {
+                sb = sb.section(
+                    SidebarSection::new("Favorites")
+                        .key("favorites")
+                        .rows(favorites),
+                );
+                let mut rows = Vec::new();
+                tree_rows(s, None, 0, look, &mut rows);
+                sb = sb.section(SidebarSection::new("Pages").key("pages").rows(rows));
+            } else {
+                let mut rows = Vec::new();
+                tree_rows(s, None, 0, look, &mut rows);
+                for r in rows {
+                    sb = sb.child(r);
+                }
             }
         }
     }
@@ -533,6 +559,24 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
                     }
                 },
             ))
+            .item({
+                let f = id.clone();
+                MenuItem::new(if s.is_favorite(&id) {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                })
+                .key("nav-favorite")
+                .icon(&icons::STAR)
+                .on_select(move |s: &mut App| s.toggle_favorite(&f))
+            })
+            .item_if((kind == Kind::Page).then(|| {
+                let m = id.clone();
+                MenuItem::new("Move to…")
+                    .key("nav-move")
+                    .icon(&icons::ARROW_MOVE)
+                    .on_select_tx(move |s: &mut App, tx: &mut Tx| s.open_move(&m, tx))
+            }))
             .item(
                 MenuItem::new("Copy link")
                     .key("nav-copy")
@@ -551,6 +595,70 @@ fn sidebar(s: &App, look: &Look, layer: &mut Vec<El>) -> El {
     menu.build(k, layer)
 }
 
+/// The ⋯ on a sidebar row under the pointer (or whose menu is open): the row's menu, as a
+/// right-click opens it.
+fn nav_more(s: &App, id: &str, look: &Look) -> Option<El> {
+    let open = matches!(&s.menu, Some(MenuAt::Nav(m, _)) if m == id);
+    if !(open || s.hover_nav.as_deref() == Some(id)) {
+        return None;
+    }
+    let mid = id.to_owned();
+    Some(
+        row()
+            .key("nav-more")
+            .size(22.0, 22.0)
+            .center()
+            .radius(5.0)
+            .hover(look.line())
+            .role("button")
+            .label("Page actions")
+            .child(icon(&icons::MORE_HORIZONTAL, 14.0).color(look.muted()))
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                if let Some(p) = tx.press_point() {
+                    s.menu = Some(MenuAt::Nav(mid.clone(), p.window()));
+                }
+            }),
+    )
+}
+
+/// What every sidebar page row does beyond selecting: its menu on right-click, and ⋯ on hover.
+fn nav_row_handlers(row: El, id: &str) -> El {
+    let (menu_id, hid) = (id.to_owned(), id.to_owned());
+    row.on_secondary_press(move |s: &mut App, at: rune::PointerPress, _: &mut Tx| {
+        s.menu = Some(MenuAt::Nav(menu_id.clone(), at))
+    })
+    .on_hover_change(move |s: &mut App, over: bool, tx: &mut Tx| {
+        if over {
+            s.hover_nav = Some(hid.clone());
+        } else if s.hover_nav.as_deref() == Some(hid.as_str()) {
+            s.hover_nav = None;
+        } else {
+            tx.live_only();
+        }
+    })
+}
+
+/// Favorites: the pages pinned to the top of the sidebar, flat, in the order they were added.
+fn favorite_rows(s: &App, look: &Look) -> Vec<El> {
+    let k = &look.k;
+    s.favorites
+        .iter()
+        .filter_map(|id| s.item(id))
+        .map(|item| {
+            let id = item.id.clone();
+            let go = id.clone();
+            let mut r = SidebarRow::new(item.title_or_untitled())
+                .avatar(page_icon(&item.icon, item.kind, 16.0, look))
+                .selected(s.current.as_deref() == Some(id.as_str()))
+                .on_select(move |s: &mut App, tx: &mut Tx| s.go(&go, tx.mods().cmd));
+            if let Some(more) = nav_more(s, &id, look) {
+                r = r.trailing(more);
+            }
+            nav_row_handlers(r.build(k).key(format!("fav-{id}")), &id)
+        })
+        .collect()
+}
+
 fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Vec<El>) {
     let k = &look.k;
     for item in s.children_of(parent) {
@@ -565,9 +673,13 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
                 let id = id.clone();
                 move |s: &mut App, tx: &mut Tx| s.go(&id, tx.mods().cmd)
             });
+        let mut trailing = row().gap(2.0).center_y();
+        if let Some(more) = nav_more(s, &id, look) {
+            trailing = trailing.child(more);
+        }
         if kids {
             let id = id.clone();
-            r = r.trailing(
+            trailing = trailing.child(
                 IconButton::new(if open {
                     &icons::CHEVRON_DOWN
                 } else {
@@ -581,14 +693,11 @@ fn tree_rows(s: &App, parent: Option<&str>, depth: u8, look: &Look, out: &mut Ve
                 .key("disclosure"),
             );
         }
-        let menu_id = id.clone();
-        out.push(
-            r.build(k)
-                .key(format!("nav-{}", item.id))
-                .on_secondary_press(move |s: &mut App, at: rune::PointerPress, _: &mut Tx| {
-                    s.menu = Some(MenuAt::Nav(menu_id.clone(), at))
-                }),
-        );
+        r = r.trailing(trailing);
+        out.push(nav_row_handlers(
+            r.build(k).key(format!("nav-{}", item.id)),
+            &id,
+        ));
         if kids && open && depth < 6 {
             tree_rows(s, Some(&item.id), depth + 1, look, out);
         }
@@ -690,6 +799,24 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: Option<f32>) -
                 .key("page-rename")
                 .on_select_tx(|s: &mut App, tx: &mut Tx| s.start_title_edit(tx)),
         )
+        .item_if((kind == Kind::Page).then(|| {
+            let id = cur.clone();
+            MenuItem::new("Move to…")
+                .key("page-move")
+                .icon(&icons::ARROW_MOVE)
+                .on_select_tx(move |s: &mut App, tx: &mut Tx| s.open_move(&id, tx))
+        }))
+        .item({
+            let id = cur.clone();
+            MenuItem::new(if s.is_favorite(&cur) {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            })
+            .key("page-favorite")
+            .icon(&icons::STAR)
+            .on_select(move |s: &mut App| s.toggle_favorite(&id))
+        })
         .item(
             MenuItem::new("Copy link")
                 .key("page-copy")
@@ -1389,8 +1516,19 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
         .single_line()
         .color(look.fg(1.0))
         .caret(look.fg(1.0), look.fg(0.18))
-        .placeholder("Search pages", look.faint())
-        .label("Search pages")
+        .placeholder(
+            if p.moving.is_some() {
+                "Move to…"
+            } else {
+                "Search pages"
+            },
+            look.faint(),
+        )
+        .label(if p.moving.is_some() {
+            "Move to"
+        } else {
+            "Search pages"
+        })
         .on_edit_opt(|s: &mut App| s.palette.as_mut().map(|p| &mut p.query))
         .on_submit(|s: &mut App, _: &mut Tx| s.palette_open_cursor())
         .on_escape(|s: &mut App, _: &mut Tx| s.palette = None);
@@ -1477,10 +1615,12 @@ fn palette(s: &App, look: &Look, layer: &mut Vec<El>) {
                     .shrink()
                     .max_w(240.0),
             )
-            .on_press(move |s: &mut App| {
-                s.palette = None;
-                s.navigate(&id, true);
-            });
+            .on_press(
+                move |s: &mut App| match s.palette.take().and_then(|p| p.moving) {
+                    Some(page) => s.move_page(&page, &id),
+                    None => s.navigate(&id, true),
+                },
+            );
         if i == p.cursor() {
             r = r.fill(look.selected());
         }

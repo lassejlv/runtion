@@ -2274,6 +2274,14 @@ impl App {
                     self.want_databases(&id);
                 }
             }
+            Done::UploadFailed { temp, name, error } => {
+                for doc in self.docs.values_mut() {
+                    if let Some(blocks) = doc.blocks_mut() {
+                        remove_block(blocks, &temp);
+                    }
+                }
+                self.say(format!("Couldn't upload “{name}”: {error}"), now);
+            }
             Done::Inline { doc } => {
                 if self.current.as_deref() != Some(doc.id.as_str()) {
                     self.docs.insert(doc.id.clone(), doc);

@@ -30,6 +30,10 @@ pub fn page(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .key(format!("doc-{}", d.id))
         .w_full()
         .gap(2.0)
+        .on_drop_files(|s: &mut App, paths: &[std::path::PathBuf], tx: &mut Tx| {
+            let after = s.hover_block.clone();
+            s.upload_files(paths, after.as_deref(), tx.clock());
+        })
         .child(header(s, d, Kind::Page, look, layer));
     if !props.is_empty() {
         let mut list = col()
@@ -1568,7 +1572,12 @@ fn render_block(
                 .color(look.muted())
                 .py(3.0)
         }
-        BlockKind::Link { label, url } => link_row(label, url, &icons::LINK, look),
+        BlockKind::Link { label, url, kind }
+            if matches!(kind.as_str(), "file" | "pdf" | "video" | "audio") =>
+        {
+            file_row(label, url, kind, look)
+        }
+        BlockKind::Link { label, url, .. } => link_row(label, url, &icons::LINK, look),
         BlockKind::Equation(expr) => crate::code::equation_block(s, b, expr, look),
         BlockKind::Unsupported(name) => text(format!("{} isn't shown here yet", capitalise(name)))
             .font(look.style(14.0, 22.0, 400.0))
@@ -1632,6 +1641,61 @@ fn image(s: &App, url: &str, caption: &str, look: &Look) -> El {
         );
     }
     c
+}
+
+/// A file, PDF, video or audio block: a card with its kind's mark and its name, which opens
+/// the file. While it's still uploading it has no address yet, and says so.
+fn file_row(label: &str, url: &str, kind: &str, look: &Look) -> El {
+    let (glyph, what) = match kind {
+        "pdf" => (&icons::FILE_TEXT, "PDF"),
+        "video" => (&icons::VIDEO, "Video"),
+        "audio" => (&icons::MUSIC, "Audio"),
+        _ => (&icons::PAPERCLIP, "File"),
+    };
+    let name = if label.trim().is_empty() {
+        what.to_owned()
+    } else {
+        label.to_owned()
+    };
+    let uploading = url.is_empty();
+    let u = url.to_owned();
+    row()
+        .w_full()
+        .my(2.0)
+        .h(44.0)
+        .px(12.0)
+        .gap(10.0)
+        .center_y()
+        .radius(10.0)
+        .continuous_corners()
+        .fill(look.wash())
+        .hover_fill(look.selected())
+        .cursor(if uploading {
+            Cursor::Default
+        } else {
+            Cursor::Pointer
+        })
+        .role("link")
+        .label(format!("{what}: {name}"))
+        .child(icon(glyph, 18.0).color(look.muted()))
+        .child(
+            text(name)
+                .font(look.style(14.0, 20.0, 500.0))
+                .color(look.text())
+                .truncate()
+                .shrink(),
+        )
+        .child(el().grow(1.0))
+        .child(
+            text(if uploading { "Uploading…" } else { what })
+                .font(look.style(12.0, 16.0, 400.0))
+                .color(look.faint()),
+        )
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            if !u.is_empty() {
+                s.follow_link(&u, tx);
+            }
+        })
 }
 
 fn link_row(label: &str, url: &str, glyph: &'static rune::Icon, look: &Look) -> El {

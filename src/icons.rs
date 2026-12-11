@@ -212,6 +212,11 @@ pub static MORE_HORIZONTAL: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/> <circle cx="12" cy="12" r="1"/> <circle cx="19" cy="12" r="1"/></g>"#,
 };
+pub static MUSIC: Icon = Icon {
+    name: "lunicons-music",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="17" r="2"/> <circle cx="17" cy="15" r="2"/> <path d="M9 17V7l10-2V15"/></g>"#,
+};
 pub static PAPERCLIP: Icon = Icon {
     name: "lunicons-paperclip",
     view: 24.0,
@@ -306,6 +311,11 @@ pub static USER: Icon = Icon {
     name: "lunicons-user",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7" r="4"/> <path d="M4 21v-1a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v1"/></g>"#,
+};
+pub static VIDEO: Icon = Icon {
+    name: "lunicons-video",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="12" height="12" rx="3"/> <path d="M15 10L18.83 8.09A1.5 1.5 0 0 1 21 9.43V14.57A1.5 1.5 0 0 1 18.83 15.91L15 14"/> <path d="M7 10h0"/></g>"#,
 };
 pub static X: Icon = Icon {
     name: "lunicons-x",

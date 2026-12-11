@@ -44,6 +44,12 @@ Paste one line and it goes in at the caret, keeping the formatting it was copied
 
 Paste an image and it's uploaded to Notion into an image block below, showing straight away.
 
+## Files
+
+Drop files from your desktop onto a page, or type `/image` or `/file` to pick them. Each goes up to Notion as the block Notion would make for it: images show straight away, PDFs, videos, audio and other files show as a card with their name, which opens the file. Notion takes up to 20 MB in one upload from here. A file that doesn't make it is taken off the page with a note saying why.
+
+![Files on a page](images/trip-light.png)
+
 ## Undo
 
 **Ctrl/⌘ Z** takes back the last change on the page, and **Ctrl/⌘ Shift Z** (or Ctrl Y on Windows and Linux) puts it back. Undo works in reverse order. In a block you're typing in, it undoes the typing first. Notion brings a block out of its trash at the end of the page rather than where it was, so undoing a delete or a move writes the block again in its old place. The block it writes is a new one: comments on the old block stay with the old one. History starts over when you open another page.

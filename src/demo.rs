@@ -174,6 +174,8 @@ pub fn doc(id: &str) -> Option<Doc> {
             b("tr-2", K::Bulleted(t("Pastéis de nata in Belém, then the tram up to Alfama"))),
             b("tr-3", K::Bulleted(t("Æblekage for the hosts — bring it from home"))),
             b("tr-link", K::LinkToPage { id: "trip-packing".into(), kind: Kind::Page }),
+            b("tr-pass", K::Link { label: "Boarding pass.pdf".into(), url: "https://www.notion.so/boarding-pass.pdf".into(), kind: "pdf".into() }),
+            b("tr-tram", K::Link { label: "Tram 28 at dawn.mov".into(), url: "https://www.notion.so/tram-28.mov".into(), kind: "video".into() }),
         ]),
         "trip-packing" => page("trip-packing", "Packing", Some("🎒"), vec![
             b("pk-1", K::Todo { text: t("Passport"), checked: true }),

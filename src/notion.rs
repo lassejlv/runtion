@@ -369,10 +369,13 @@ pub enum BlockKind {
     TableRow(Vec<Text>),
     Columns,
     Column,
-    /// A bookmark, embed, file, PDF, video or link preview: shown as a link to open.
+    /// A bookmark, embed, file, PDF, video, audio or link preview: shown as a link to open.
     Link {
         label: String,
         url: String,
+        /// Its Notion type: "file", "pdf", "video", "audio", "bookmark", …
+        #[serde(default)]
+        kind: String,
     },
     Image {
         url: String,
@@ -546,11 +549,20 @@ impl Block {
                 let caption = Text::parse(&body["caption"]).to_plain();
                 let name = body["name"].as_str().unwrap_or_default();
                 let url = url(body);
-                let label = [caption.as_str(), name, url.as_str()]
+                // Uploaded files without a name are called what their address ends with.
+                let from_url = (body["type"] == "file")
+                    .then(|| url.split('?').next()?.rsplit('/').next().map(decode))
+                    .flatten()
+                    .unwrap_or_else(|| url.clone());
+                let label = [caption.as_str(), name, from_url.as_str()]
                     .into_iter()
                     .find(|s| !s.is_empty())
                     .map_or_else(|| title_case(ty), str::to_owned);
-                BlockKind::Link { label, url }
+                BlockKind::Link {
+                    label,
+                    url,
+                    kind: ty.to_owned(),
+                }
             }
             other => BlockKind::Unsupported(other.replace('_', " ")),
         };
@@ -1952,8 +1964,10 @@ pub struct NewBlock {
     pub icon: Option<String>,
     /// A code block's language.
     pub language: Option<String>,
-    /// An image block's file, as uploaded to Notion.
+    /// An image's, file's, PDF's, video's or audio's upload, as Notion named it, and the
+    /// file's name.
     pub upload: Option<String>,
+    pub name: Option<String>,
 }
 
 impl NewBlock {
@@ -1969,6 +1983,7 @@ impl NewBlock {
             icon: None,
             language: None,
             upload: None,
+            name: None,
         }
     }
 
@@ -2067,6 +2082,11 @@ impl NewBlock {
             "divider" => BlockKind::Divider,
             "table_of_contents" => BlockKind::TableOfContents,
             "equation" => BlockKind::Equation(self.text.to_plain()),
+            "file" | "pdf" | "video" | "audio" => BlockKind::Link {
+                label: self.name.clone().unwrap_or_default(),
+                url: String::new(),
+                kind: self.kind.to_owned(),
+            },
             "image" => BlockKind::Image {
                 url: String::new(),
                 caption: String::new(),
@@ -2079,9 +2099,14 @@ impl NewBlock {
     fn to_json(&self) -> Value {
         let mut body = match self.kind {
             "divider" | "table_of_contents" => json!({}),
-            "image" => json!({
+            "image" | "pdf" | "video" | "audio" => json!({
                 "type": "file_upload",
                 "file_upload": { "id": self.upload },
+            }),
+            "file" => json!({
+                "type": "file_upload",
+                "file_upload": { "id": self.upload },
+                "name": self.name.as_deref().unwrap_or("File"),
             }),
             "code" => json!({
                 "rich_text": self.text.to_api(),

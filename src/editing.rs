@@ -17,7 +17,7 @@ pub struct SlashItem {
     pub icon: &'static Icon,
 }
 
-pub static SLASH: [SlashItem; 16] = [
+pub static SLASH: [SlashItem; 18] = [
     SlashItem {
         kind: "paragraph",
         label: "Text",
@@ -77,6 +77,18 @@ pub static SLASH: [SlashItem; 16] = [
         label: "Callout",
         words: "info note box",
         icon: &icons::INFO_SQUARE,
+    },
+    SlashItem {
+        kind: "image",
+        label: "Image",
+        words: "picture photo upload",
+        icon: &icons::IMAGE,
+    },
+    SlashItem {
+        kind: "file",
+        label: "File",
+        words: "upload attachment pdf video audio",
+        icon: &icons::PAPERCLIP,
     },
     SlashItem {
         kind: "code",
@@ -456,6 +468,28 @@ impl App {
                 if let Some(line) = line {
                     self.open_editor(&line, Caret::Start);
                 }
+            }
+            "image" | "file" => {
+                self.commit_edit();
+                let options = if kind == "image" {
+                    rune::FileDialogOptions::new().filter(
+                        "Images",
+                        &[
+                            "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "tif", "tiff",
+                        ],
+                    )
+                } else {
+                    rune::FileDialogOptions::new()
+                };
+                tx.open_files(options, move |s: &mut App, picked, tx: &mut Tx| {
+                    let Ok(Some(paths)) = picked else {
+                        return;
+                    };
+                    s.upload_files(&paths, Some(&id), tx.clock());
+                    if empty {
+                        s.delete_block(&id);
+                    }
+                });
             }
             "code" | "equation" | "mermaid" => {
                 self.commit_edit();

@@ -76,12 +76,17 @@ pub enum Job {
         to: String,
     },
     /// Uploads a pasted image and puts it in an image block inside `parent` at `at`.
-    UploadImage {
+    /// Uploads a file to Notion and adds it as a block of `kind` (image, file, pdf, video or
+    /// audio) inside `parent` at `at`.
+    Upload {
+        kind: &'static str,
+        name: String,
+        mime: String,
         page: String,
         parent: String,
         at: Place,
         temp: String,
-        png: Vec<u8>,
+        bytes: Vec<u8>,
     },
     /// Brings a block back from the trash, in its place, with what's inside it.
     RestoreBlock {
@@ -212,6 +217,12 @@ pub enum Done {
         url: String,
         bytes: Result<Vec<u8>, String>,
     },
+    /// A file didn't reach Notion; its block, made while it uploaded, goes.
+    UploadFailed {
+        temp: String,
+        name: String,
+        error: String,
+    },
     /// An inline database a page holds, read to draw in it.
     Inline {
         doc: Doc,
@@ -246,7 +257,7 @@ impl Job {
                 | Job::Replace { .. }
                 | Job::Delete { .. }
                 | Job::RestoreBlock { .. }
-                | Job::UploadImage { .. }
+                | Job::Upload { .. }
                 | Job::MovePage { .. }
                 | Job::SetCover { .. }
                 | Job::CreatePage { .. }
@@ -324,18 +335,24 @@ impl Job {
                 id: r(id),
                 to: r(to),
             },
-            Job::UploadImage {
+            Job::Upload {
+                kind,
+                name,
+                mime,
                 page,
                 parent,
                 at,
                 temp,
-                png,
-            } => Job::UploadImage {
+                bytes,
+            } => Job::Upload {
+                kind,
+                name,
+                mime,
                 page: r(page),
                 parent: r(parent),
                 at: place(at),
                 temp,
-                png,
+                bytes,
             },
             Job::CreatePage {
                 parent,
@@ -611,26 +628,28 @@ fn run(client: &Client, token: &str, job: Job) -> Option<Done> {
             .set_cover(&id, kind, url.as_deref())
             .err()
             .and_then(failed),
-        Job::UploadImage {
+        Job::Upload {
+            kind,
+            name,
+            mime,
             page,
             parent,
             at,
             temp,
-            png,
+            bytes,
         } => {
-            let made = client
-                .upload("Pasted image.png", "image/png", &png)
-                .and_then(|up| {
-                    let new = NewBlock {
-                        upload: Some(up),
-                        ..NewBlock::of_kind("image", Text::default())
-                    };
-                    client.append_at(&parent, &new, &at)
-                });
-            match made {
-                Ok(block) => Some(Done::Placed { page, temp, block }),
-                Err(e) => failed(e),
-            }
+            let made = client.upload(&name, &mime, &bytes).and_then(|up| {
+                let new = NewBlock {
+                    upload: Some(up),
+                    name: Some(name.clone()),
+                    ..NewBlock::of_kind(kind, Text::default())
+                };
+                client.append_at(&parent, &new, &at)
+            });
+            Some(match made {
+                Ok(block) => Done::Placed { page, temp, block },
+                Err(error) => Done::UploadFailed { temp, name, error },
+            })
         }
         Job::CreatePage {
             parent,

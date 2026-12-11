@@ -1423,6 +1423,64 @@ fn slash_makes_code_blocks_ready_to_type() {
 }
 
 #[test]
+fn dropped_files_become_file_blocks() {
+    let mut rt = runtime();
+    let dir = std::env::temp_dir().join(format!("runtion-drop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch folder");
+    let pdf = dir.join("Plan.pdf");
+    let clip = dir.join("Demo.mp4");
+    std::fs::write(&pdf, b"%PDF-1.4").expect("a file");
+    std::fs::write(&clip, b"....").expect("a file");
+    let before = home_blocks(&rt).len();
+    let at = rt.find("doc-home").expect("the page");
+    rt.drop_files(vec![pdf, clip], Some(at));
+    settle(&mut rt);
+    let blocks = home_blocks(&rt);
+    assert_eq!(blocks.len(), before + 2, "one block a file");
+    let kinds: Vec<(String, String)> = blocks[before..]
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BlockKind::Link { label, kind, .. } => Some((label.clone(), kind.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("Plan.pdf".to_owned(), "pdf".to_owned()),
+            ("Demo.mp4".to_owned(), "video".to_owned())
+        ]
+    );
+    let temp = blocks[before].id.clone();
+    rt.state.apply(
+        worker::Done::UploadFailed {
+            temp,
+            name: "Plan.pdf".into(),
+            error: "too slow".into(),
+        },
+        0.0,
+    );
+    assert_eq!(
+        home_blocks(&rt).len(),
+        before + 1,
+        "a failed upload's block goes"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn files_become_the_block_notion_would_make() {
+    assert_eq!(paste::file_kind("Photo.JPG"), ("image", "image/jpeg"));
+    assert_eq!(paste::file_kind("Spec.pdf"), ("pdf", "application/pdf"));
+    assert_eq!(paste::file_kind("talk.mov"), ("video", "video/quicktime"));
+    assert_eq!(paste::file_kind("song.mp3"), ("audio", "audio/mpeg"));
+    assert_eq!(
+        paste::file_kind("notes"),
+        ("file", "application/octet-stream")
+    );
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");
@@ -1809,6 +1867,71 @@ fn comments_show_and_a_new_one_is_added() {
 }
 
 /// Every write against the real API, on a page made for the test and moved to the trash after.
+/// Uploads against Notion: `cargo test live_writes -- --ignored`.
+#[test]
+#[ignore = "talks to Notion"]
+fn live_writes_files() {
+    use notion::{Client, NewBlock, Text};
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let c = Client::new(App::token().expect("NOTION_TOKEN"));
+    let host = c
+        .workspace()
+        .expect("the workspace loads")
+        .into_iter()
+        .find(|i| i.kind == Kind::Page && i.parent == Parent::Workspace)
+        .expect("a top-level page to write under");
+    let page = c
+        .create_page(
+            &Parent::Page(host.id.clone()),
+            "title",
+            "Runtion upload test",
+        )
+        .expect("a page is made");
+    let result = (|| -> Result<(), String> {
+        for (name, bytes) in [
+            ("dot.png", PNG),
+            ("notes.txt", b"Runtion upload test".as_slice()),
+            ("plan.pdf", b"%PDF-1.4\n%%EOF\n".as_slice()),
+        ] {
+            let (kind, mime) = paste::file_kind(name);
+            let up = c.upload(name, mime, bytes)?;
+            c.append(
+                &page.id,
+                &NewBlock {
+                    upload: Some(up),
+                    name: Some(name.to_owned()),
+                    ..NewBlock::of_kind(kind, Text::default())
+                },
+                None,
+            )?;
+        }
+        let notion::Body::Page { blocks, .. } = c.open(&page.id, Kind::Page)?.body else {
+            return Err("not a page".into());
+        };
+        let got: Vec<String> = blocks
+            .iter()
+            .map(|b| match &b.kind {
+                BlockKind::Image { url, .. } if !url.is_empty() => "image".to_owned(),
+                BlockKind::Link { label, kind, url } if !url.is_empty() => {
+                    format!("{kind} {label}")
+                }
+                k => format!("{k:?}"),
+            })
+            .collect();
+        assert_eq!(got, ["image", "file notes.txt", "pdf plan.pdf"]);
+        Ok(())
+    })();
+    c.trash(&page.id, Kind::Page)
+        .expect("the test page goes to the trash");
+    result.expect("uploads land");
+}
+
 /// Code and equation blocks against Notion: `cargo test live_writes -- --ignored`.
 #[test]
 #[ignore = "talks to Notion"]

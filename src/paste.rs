@@ -2,6 +2,8 @@
 //! (headings, lists, to-dos, quotes, dividers, code fences, and bold, italic, code, strikethrough
 //! and links inside a line).
 
+use std::path::PathBuf;
+
 use crate::notion::{NewBlock, Run, Text};
 
 /// The blocks pasted text makes, one per line, skipping blank lines; a fenced code block is
@@ -293,25 +295,72 @@ impl crate::App {
     /// Uploads a pasted PNG to Notion and puts it in an image block after `after` (at the end
     /// of the page when `None`), showing it at once from the pasted bytes.
     pub fn paste_image(&mut self, after: Option<&str>, png: Vec<u8>) {
-        let Some(page) = self.current.clone() else {
-            return;
-        };
-        let temp = self.next_temp();
-        let local_url = format!("local:{temp}");
-        let block = crate::notion::Block::new(
-            temp.clone(),
-            crate::notion::BlockKind::Image {
-                url: local_url.clone(),
-                caption: String::new(),
-            },
-        );
-        if let Some(cache) = &self.image_cache {
-            self.images.insert(local_url, Ok(cache.load(png.clone())));
-        }
-        let (parent, at) = {
-            let Some(blocks) = self.current_blocks_mut() else {
-                return;
+        self.place_upload(after, "image", "Pasted image.png", "image/png", png);
+    }
+
+    /// Files from the file dialog or dropped on the page: each is uploaded to Notion and added
+    /// as an image, PDF, video, audio or file block, in order, after `after` (else at the end).
+    pub fn upload_files(&mut self, paths: &[PathBuf], after: Option<&str>, now: f64) {
+        let mut after = after.map(str::to_owned);
+        for path in paths {
+            let name = path
+                .file_name()
+                .map_or_else(|| "File".to_owned(), |n| n.to_string_lossy().into_owned());
+            let bytes = match std::fs::read(path) {
+                Ok(b) if b.len() as u64 > MAX_UPLOAD => {
+                    self.say(
+                        format!("“{name}” is over 20 MB, the most Notion takes in one upload."),
+                        now,
+                    );
+                    continue;
+                }
+                Ok(b) => b,
+                Err(e) => {
+                    self.say(format!("Couldn't read “{name}”: {e}"), now);
+                    continue;
+                }
             };
+            let (kind, mime) = file_kind(&name);
+            if let Some(made) = self.place_upload(after.as_deref(), kind, &name, mime, bytes) {
+                after = Some(made);
+            }
+        }
+    }
+
+    /// Adds a block of `kind` for a file on its way to Notion after `after` (at the end when
+    /// `None`), an image showing at once from its bytes, and returns its id until Notion answers.
+    fn place_upload(
+        &mut self,
+        after: Option<&str>,
+        kind: &'static str,
+        name: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Option<String> {
+        let page = self.current.clone()?;
+        let temp = self.next_temp();
+        let block = if kind == "image" {
+            let local_url = format!("local:{temp}");
+            if let Some(cache) = &self.image_cache {
+                self.images
+                    .insert(local_url.clone(), Ok(cache.load(bytes.clone())));
+            }
+            crate::notion::Block::new(
+                temp.clone(),
+                crate::notion::BlockKind::Image {
+                    url: local_url,
+                    caption: String::new(),
+                },
+            )
+        } else {
+            NewBlock {
+                name: Some(name.to_owned()),
+                ..NewBlock::of_kind(kind, Text::default())
+            }
+            .local(temp.clone())
+        };
+        let (parent, at) = {
+            let blocks = self.current_blocks_mut()?;
             match after.and_then(|a| crate::notion::block_path(blocks, a)) {
                 Some(path) => {
                     let (list, owner) = crate::notion::list_at(blocks, &path);
@@ -326,14 +375,63 @@ impl crate::App {
                 }
             }
         };
-        self.send(crate::worker::Job::UploadImage {
+        self.send(crate::worker::Job::Upload {
+            kind,
+            name: name.to_owned(),
+            mime: mime.to_owned(),
             page,
             parent,
             at,
             temp: temp.clone(),
-            png,
+            bytes,
         });
-        self.record(crate::undo::Step::Trash { id: temp });
+        self.record(crate::undo::Step::Trash { id: temp.clone() });
+        Some(temp)
+    }
+}
+
+/// The most one upload to Notion takes from here (its single-part limit).
+const MAX_UPLOAD: u64 = 20 * 1024 * 1024;
+
+/// The block a file becomes, by its extension, and its media type.
+pub fn file_kind(name: &str) -> (&'static str, &'static str) {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => ("image", "image/png"),
+        "jpg" | "jpeg" => ("image", "image/jpeg"),
+        "gif" => ("image", "image/gif"),
+        "webp" => ("image", "image/webp"),
+        "svg" => ("image", "image/svg+xml"),
+        "heic" => ("image", "image/heic"),
+        "tif" | "tiff" => ("image", "image/tiff"),
+        "pdf" => ("pdf", "application/pdf"),
+        "mp4" => ("video", "video/mp4"),
+        "mov" => ("video", "video/quicktime"),
+        "webm" => ("video", "video/webm"),
+        "mp3" => ("audio", "audio/mpeg"),
+        "wav" => ("audio", "audio/wav"),
+        "m4a" => ("audio", "audio/mp4"),
+        "ogg" => ("audio", "audio/ogg"),
+        "txt" | "md" => ("file", "text/plain"),
+        "csv" => ("file", "text/csv"),
+        "json" => ("file", "application/json"),
+        "zip" => ("file", "application/zip"),
+        "docx" => (
+            "file",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        "xlsx" => (
+            "file",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        "pptx" => (
+            "file",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
+        _ => ("file", "application/octet-stream"),
     }
 }
 

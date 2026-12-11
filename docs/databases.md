@@ -5,13 +5,17 @@ A database opens as a table: one row per page, one column per property.
 ![A database](images/database-dark.png)
 
 - **Open a row**: click it. It opens as a page with its properties listed above its content, and the toolbar's path leads back to the database.
-- **Filter**: type in **Filter** and press Return. Rows stay that hold every word you typed, in any column. Escape clears it.
-- **Sort**: click a column's name. Click again for descending, a third time to go back to Notion's order. Numbers in text sort by value (Dag 2 before Dag 10) and dates by day.
+- **Search**: type in **Search** and press Return. Rows stay that hold every word you typed, in any column. Escape clears it.
+- **Filter**: **Filter** lists the properties. Pick one, then its condition (is, contains, is before, is empty, is checked, … as fits the property) and its value: a choice for statuses and selects, typed for anything else. Rows narrow as you type. Each filter shows as a pill under the bar; click it to change it or delete it. Every filter must match.
+- **Sort**: **Sort** lists the properties; add several and the first one wins, then the next. Click a sort's pill to flip it, × to take it off. Clicking a column's name sorts by that column alone: ascending, descending, then Notion's order. Numbers in text sort by value (Dag 2 before Dag 10) and dates by day.
+- **Reset** takes every filter and sort off. They stay while the database is open and apply to every layout; Notion's saved views keep their own.
 - **New row**: the **New** button, or Ctrl N (⌘N). It opens with its title ready to type.
 - **Tick a checkbox** right in the table; the row stays closed.
-- **Board**: databases with a status or select column switch between **Table** and **Board**. The board has a lane per choice, in Notion's order, and a card per row. Click a card to open it.
+- **Board**: databases with a status or select column switch between **Table** and **Board**. The board has a lane per choice, in Notion's order, and a card per row. Click a card to open it, or drag it to another lane to change its value. Each lane ends with **New**, which adds a row with that lane's value and opens it in the side peek.
 
 ![The board](images/board-light.png)
+
+![Filters and sorts](images/filters-dark.png)
 
 ## Change a row's properties
 

@@ -1059,6 +1059,121 @@ fn a_lanes_new_makes_a_row_in_that_lane() {
     );
 }
 
+fn shows(rt: &Runtime<App>, row: &str) -> bool {
+    rt.find(&format!("row-{row}")).is_some()
+}
+
+#[test]
+fn filters_narrow_the_rows_and_sit_under_the_bar() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "filter-menu-trigger/filter-button");
+    tap(&mut rt, "filter-by-Status");
+    assert_eq!(
+        rt.state.db.rule_open,
+        Some(0),
+        "the new filter opens to set"
+    );
+    tap(&mut rt, "rule-opt-In progress");
+    assert!(shows(&rt, "r2") && shows(&rt, "r3"));
+    assert!(!shows(&rt, "r1") && !shows(&rt, "r4"));
+    tap(&mut rt, "rule-0");
+    assert_eq!(rt.state.db.rule_open, None);
+    assert!(
+        shows(&rt, "r2"),
+        "the filter stays after its popover closes"
+    );
+
+    tap(&mut rt, "filter-menu-trigger/filter-button");
+    tap(&mut rt, "filter-by-Name");
+    rt.paste("cache");
+    settle(&mut rt);
+    assert!(
+        shows(&rt, "r2") && !shows(&rt, "r3"),
+        "it filters as you type"
+    );
+    press(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.db.rules[1].value, "cache");
+
+    tap(&mut rt, "rule-1");
+    tap(&mut rt, "rule-op");
+    tap(&mut rt, "op-does not contain");
+    assert_eq!(rt.state.db.rules[1].op, filters::Op::NotContains);
+    assert!(shows(&rt, "r3") && !shows(&rt, "r2"));
+    tap(&mut rt, "rule-remove");
+    assert_eq!(rt.state.db.rules.len(), 1);
+    assert!(shows(&rt, "r2") && shows(&rt, "r3"));
+
+    tap(&mut rt, "db-rules-reset");
+    assert!(rt.state.db.rules.is_empty());
+    assert!(shows(&rt, "r1") && rt.find("db-rules").is_none());
+}
+
+#[test]
+fn sorts_stack_flip_and_come_off() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "sort-menu-trigger/sort-button");
+    tap(&mut rt, "sort-by-Due");
+    assert_eq!(rt.state.db.sorts, [(3, true)]);
+    let y = |rt: &Runtime<App>, r: &str| rt.find(&format!("row-{r}")).expect("the row").1;
+    assert!(y(&rt, "r1") < y(&rt, "r4"), "Dec 10 before Jan 8");
+    tap(&mut rt, "sort-0");
+    assert_eq!(rt.state.db.sorts, [(3, false)]);
+    assert!(y(&rt, "r4") < y(&rt, "r1"));
+    tap(&mut rt, "sort-menu-trigger/sort-button");
+    tap(&mut rt, "sort-by-Status");
+    assert_eq!(rt.state.db.sorts, [(3, false), (1, true)]);
+    tap(&mut rt, "sort-0/sort-x-0");
+    assert_eq!(rt.state.db.sorts, [(1, true)]);
+    tap(&mut rt, "db-col-1");
+    assert_eq!(
+        rt.state.db.sorts,
+        [(1, false)],
+        "a header click sorts by that column alone"
+    );
+}
+
+#[test]
+fn filter_conditions_match_like_notions() {
+    use filters::{Op, Rule};
+    let rows = match demo::doc("roadmap").map(|d| d.body) {
+        Some(notion::Body::Database { rows, .. }) => rows,
+        _ => panic!("roadmap is a database"),
+    };
+    let ids = |rules: &[(Rule, &str)]| {
+        let rules: Vec<(Rule, String)> = rules
+            .iter()
+            .map(|(r, v)| (r.clone(), (*v).to_owned()))
+            .collect();
+        filters::apply(rows.iter().collect(), &rules, &[])
+            .iter()
+            .map(|r| r.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let rule = |column, op| Rule {
+        column,
+        op,
+        value: String::new(),
+    };
+    assert_eq!(ids(&[(rule(4, Op::Checked), "")]), ["r1"]);
+    assert_eq!(ids(&[(rule(3, Op::Empty), "")]), ["r5"]);
+    assert_eq!(ids(&[(rule(3, Op::Before), "2026-12-19")]), ["r1", "r2"]);
+    assert_eq!(ids(&[(rule(3, Op::After), "2026-12-31")]), ["r4"]);
+    assert_eq!(
+        ids(&[
+            (rule(1, Op::IsNot), "In progress"),
+            (rule(2, Op::Empty), "")
+        ]),
+        ["r4", "r5"]
+    );
+    assert_eq!(
+        ids(&[(rule(2, Op::Contains), "")]).len(),
+        5,
+        "a filter without a value lets all through"
+    );
+}
+
 #[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();

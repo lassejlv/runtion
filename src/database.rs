@@ -1,23 +1,24 @@
 //! A database as a table: filter, sort by any column, open a row, add a row.
 
 use rune::{Cursor, El, Tx, col, el, icon, row, spacer, text, text_input};
-use rune_kit::{Button, ButtonVariant, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, Menu, MenuItem, Placement, Popover, SegmentedControl};
 
 use crate::App;
 use crate::blocks::{cell, database_header};
 use crate::icons;
-use crate::notion::{Body, Doc, Icon as PageIcon, Row, natural_key};
+use crate::notion::{Body, Column, Doc, Icon as PageIcon, Row, Tint};
 use crate::view::page_icon;
 use crate::view::{GUTTER, Look, READING_W};
+use crate::{MenuAt, filters};
 
-/// The rows the table shows: those holding every word of the filter, in the chosen order.
+/// The rows holding every word of the search, in the chosen order.
 pub fn visible_rows<'a>(
     rows: &'a [Row],
     filter: &str,
     sort: Option<(usize, bool)>,
 ) -> Vec<&'a Row> {
     let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
-    let mut v: Vec<&Row> = rows
+    let found = rows
         .iter()
         .filter(|r| {
             let hay = std::iter::once(r.title.to_lowercase())
@@ -27,25 +28,7 @@ pub fn visible_rows<'a>(
             words.iter().all(|w| hay.contains(w))
         })
         .collect();
-    if let Some((col, asc)) = sort {
-        v.sort_by(|a, b| {
-            let key = |r: &Row| {
-                r.cells.get(col).map(|c| match c.check {
-                    Some(on) => {
-                        if on {
-                            "1".to_owned()
-                        } else {
-                            "0".to_owned()
-                        }
-                    }
-                    None => natural_key(&c.text),
-                })
-            };
-            let o = key(a).cmp(&key(b));
-            if asc { o } else { o.reverse() }
-        });
-    }
-    v
+    filters::apply(found, &[], sort.as_slice())
 }
 
 pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
@@ -85,7 +68,11 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     } else {
         None
     };
-    let shown = visible_rows(rows, &s.db.filter, s.db.sort);
+    let shown = filters::apply(
+        visible_rows(rows, &s.db.filter, None),
+        &s.live_rules(),
+        &s.db.sorts,
+    );
     let count = match (shown.len(), rows.len()) {
         (n, total) if n != total => format!("{n} of {total}"),
         (1, _) => "1 page".to_owned(),
@@ -101,7 +88,7 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .radius(10.0)
         .continuous_corners()
         .fill(look.wash())
-        .child(icon(&icons::FILTER, 14.0).color(look.muted()))
+        .child(icon(&icons::SEARCH, 14.0).color(look.muted()))
         .child(
             text_input(&s.db_filter, look.style(14.0, 20.0, 400.0))
                 .key("db-filter-input")
@@ -110,8 +97,8 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .single_line()
                 .color(look.text())
                 .caret(look.fg(1.0), look.fg(0.18))
-                .placeholder("Filter", look.faint())
-                .label("Filter rows")
+                .placeholder("Search", look.faint())
+                .label("Search rows")
                 .on_edit(|s: &mut App| &mut s.db_filter)
                 .on_submit(|s: &mut App, _: &mut Tx| s.db.filter.clone_from(&s.db_filter.text))
                 .on_escape(|s: &mut App, _: &mut Tx| {
@@ -132,6 +119,8 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .color(look.muted()),
         )
         .child(spacer())
+        .child(property_picker(s, columns, Picker::Filter, look, layer))
+        .child(property_picker(s, columns, Picker::Sort, look, layer))
         .children(group_column(columns).filter(|_| views.is_empty()).map(|_| {
             SegmentedControl::new(&["Table", "Board"], Some(usize::from(s.db.board)))
                 .label("Layout")
@@ -164,7 +153,11 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
     for &i in &vis {
         let c = &columns[i];
         let w = width(i);
-        let sorted = s.db.sort.filter(|(col, _)| *col == i).map(|(_, asc)| asc);
+        let sorted =
+            s.db.sorts
+                .iter()
+                .find(|(col, _)| *col == i)
+                .map(|&(_, asc)| asc);
         let mut label = row().gap(6.0).center_y().min_w(0.0).child(
             text(c.name.clone())
                 .font(look.style(13.0, 18.0, 500.0))
@@ -355,6 +348,10 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .child(database_header(s, d, look, layer))
                 .children((!views.is_empty()).then(|| view_tabs(s, views, view, look)))
                 .child(bar)
+                .children(
+                    (!s.db.rules.is_empty() || !s.db.sorts.is_empty())
+                        .then(|| rules_row(s, columns, look, layer)),
+                )
                 .child(match (grouped, view.map(|v| v.layout.as_str())) {
                     (Some(g), _) => board(s, &shown, columns, g, look),
                     (None, Some("list")) => list(&shown, columns, &vis, look),
@@ -370,6 +367,411 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
+}
+
+/// A property type's mark, as Notion shows it beside property names.
+pub fn kind_icon(kind: &str) -> &'static rune::Icon {
+    match kind {
+        "title" => &icons::TYPE,
+        "number" => &icons::HASHTAG,
+        "select" => &icons::CHEVRON_DOWN_CIRCLE,
+        "multi_select" => &icons::LIST,
+        "status" => &icons::LOADER,
+        "date" => &icons::CALENDAR,
+        "checkbox" => &icons::CHECK_SQUARE,
+        "people" | "created_by" | "last_edited_by" => &icons::USER,
+        "created_time" | "last_edited_time" => &icons::CLOCK,
+        "url" => &icons::LINK,
+        "email" => &icons::MAIL,
+        "phone_number" => &icons::PHONE,
+        "files" => &icons::PAPERCLIP,
+        _ => &icons::ALIGN_LEFT,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Picker {
+    Filter,
+    Sort,
+}
+
+/// The bar's Filter and Sort buttons, each listing the properties to filter or sort by.
+fn property_picker(
+    s: &App,
+    columns: &[Column],
+    which: Picker,
+    look: &Look,
+    layer: &mut Vec<El>,
+) -> El {
+    let (name, glyph, at, active) = match which {
+        Picker::Filter => (
+            "Filter",
+            &icons::FILTER,
+            MenuAt::AddFilter,
+            !s.db.rules.is_empty(),
+        ),
+        Picker::Sort => (
+            "Sort",
+            &icons::ARROW_UP_DOWN,
+            MenuAt::AddSort,
+            !s.db.sorts.is_empty(),
+        ),
+    };
+    let open = s.menu.as_ref() == Some(&at);
+    let a = at.clone();
+    let trigger = row()
+        .key(format!("{}-button", name.to_lowercase()))
+        .h(32.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(10.0)
+        .continuous_corners()
+        .hover_fill(look.wash())
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(name)
+        .child(icon(glyph, 14.0).color(if active {
+            look.tint(Tint::Blue)
+        } else {
+            look.muted()
+        }))
+        .child(
+            text(name)
+                .font(look.style(14.0, 20.0, 500.0))
+                .color(if active {
+                    look.tint(Tint::Blue)
+                } else {
+                    look.muted()
+                }),
+        )
+        .on_press(move |s: &mut App| s.menu = if open { None } else { Some(a.clone()) });
+    let mut menu = Menu::new(format!("{}-menu", name.to_lowercase()))
+        .label(match which {
+            Picker::Filter => "Filter by",
+            Picker::Sort => "Sort by",
+        })
+        .trigger(trigger)
+        .open(open)
+        .placement(Placement::BottomEnd)
+        .min_width(220.0)
+        .on_close(|s: &mut App| s.menu = None);
+    for (i, c) in columns.iter().enumerate() {
+        if which == Picker::Sort && s.db.sorts.iter().any(|(col, _)| *col == i) {
+            continue;
+        }
+        let kind = c.kind.clone();
+        menu = menu.item(
+            MenuItem::new(c.name.clone())
+                .key(format!("{}-by-{}", name.to_lowercase(), c.name))
+                .lead(icon(kind_icon(&c.kind), 16.0).color(look.muted()))
+                .on_select_tx(move |s: &mut App, tx: &mut Tx| match which {
+                    Picker::Filter => {
+                        s.add_filter(i, &kind);
+                        tx.focus("rule-value", false);
+                    }
+                    Picker::Sort => s.add_sort(i),
+                }),
+        );
+    }
+    menu.build(&look.k, layer)
+}
+
+/// A filter as its pill reads: "Status: Done", "Due is before 2027-01-01", "Shipped".
+fn rule_summary(rule: &filters::Rule, value: &str, column: &Column) -> String {
+    use filters::Op;
+    let v = value.trim();
+    match rule.op {
+        Op::Checked => column.name.clone(),
+        Op::Unchecked => format!("Not {}", column.name),
+        _ if !rule.op.takes_value() => format!("{} {}", column.name, rule.op.label()),
+        _ if v.is_empty() => column.name.clone(),
+        Op::Is | Op::Contains => format!("{}: {v}", column.name),
+        op => format!("{} {} {v}", column.name, op.label()),
+    }
+}
+
+/// A fully rounded pill for a filter or sort, tinted while it narrows or orders the rows.
+fn rule_pill(key: String, label: String, active: bool, look: &Look) -> El {
+    let blue = look.tint(Tint::Blue);
+    row()
+        .key(key)
+        .h(26.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(13.0)
+        .fill(if active {
+            blue.alpha(0.12)
+        } else {
+            look.wash()
+        })
+        .hover_fill(if active {
+            blue.alpha(0.18)
+        } else {
+            look.selected()
+        })
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.clone())
+        .child(
+            text(label)
+                .font(look.style(13.0, 18.0, 500.0))
+                .color(if active { blue } else { look.muted() })
+                .truncate(),
+        )
+}
+
+/// The filters and sorts in force, under the bar: a pill for each, and Reset.
+fn rules_row(s: &App, columns: &[Column], look: &Look, layer: &mut Vec<El>) -> El {
+    let mut line = row().key("db-rules").w_full().gap(6.0).center_y();
+    for (i, &(c, asc)) in s.db.sorts.iter().enumerate() {
+        let Some(column) = columns.get(c) else {
+            continue;
+        };
+        let pill = rule_pill(format!("sort-{i}"), column.name.clone(), true, look)
+            .label(format!(
+                "Sorted by {}, {}",
+                column.name,
+                if asc { "ascending" } else { "descending" }
+            ))
+            .on_press(move |s: &mut App| s.flip_sort(i));
+        let arrow = icon(
+            if asc {
+                &icons::SORT_ASCENDING
+            } else {
+                &icons::SORT_DESCENDING
+            },
+            14.0,
+        )
+        .color(look.tint(Tint::Blue));
+        line = line.child(
+            pill.child(arrow).child(
+                row()
+                    .key(format!("sort-x-{i}"))
+                    .size(16.0, 16.0)
+                    .mr(-4.0)
+                    .radius(8.0)
+                    .center()
+                    .hover_fill(look.tint(Tint::Blue).alpha(0.2))
+                    .role("button")
+                    .label(format!("Remove sort by {}", column.name))
+                    .child(icon(&icons::X, 12.0).color(look.tint(Tint::Blue)))
+                    .on_press(move |s: &mut App| s.remove_sort(i)),
+            ),
+        );
+    }
+    if !s.db.sorts.is_empty() && !s.db.rules.is_empty() {
+        line = line.child(el().w(1.0).h(16.0).mx(4.0).fill(look.line()));
+    }
+    let live = s.live_rules();
+    for (i, (rule, value)) in live.iter().enumerate() {
+        let Some(column) = columns.get(rule.column) else {
+            continue;
+        };
+        let open = s.db.rule_open == Some(i);
+        let active = !rule.op.takes_value() || !value.trim().is_empty();
+        let pill = rule_pill(
+            format!("rule-{i}"),
+            rule_summary(rule, value, column),
+            active,
+            look,
+        )
+        .child(icon(&icons::CHEVRON_DOWN, 12.0).color(if active {
+            look.tint(Tint::Blue)
+        } else {
+            look.faint()
+        }))
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            if open {
+                s.close_filter();
+            } else {
+                s.open_filter(i);
+                tx.focus("rule-value", false);
+            }
+        });
+        line = line.child(
+            Popover::new(format!("rule-pop-{i}"))
+                .label(format!("Filter by {}", column.name))
+                .trigger(pill)
+                .open(open)
+                .placement(Placement::BottomStart)
+                .padding(6.0)
+                .width(280.0)
+                .child(rule_editor(s, i, rule, column, look))
+                .on_close(|s: &mut App| s.close_filter())
+                .build(&look.k, layer),
+        );
+    }
+    line.child(
+        row()
+            .key("db-rules-reset")
+            .h(26.0)
+            .px(8.0)
+            .radius(13.0)
+            .center_y()
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label("Reset filters and sorts")
+            .child(
+                text("Reset")
+                    .font(look.style(13.0, 18.0, 500.0))
+                    .color(look.faint()),
+            )
+            .on_press(|s: &mut App| s.reset_rules()),
+    )
+}
+
+/// A menu-like row in the filter's popover: a condition or a choice, ticked when it's the one.
+fn pick_row(key: String, label: String, on: bool, lead: Option<El>, look: &Look) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .h(30.0)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .hover_fill(look.wash())
+        .cursor(Cursor::Pointer)
+        .role("menuitemradio")
+        .checked(on)
+        .label(label.clone())
+        .children(lead)
+        .child(
+            text(label)
+                .font(look.style(14.0, 20.0, 400.0))
+                .color(look.text())
+                .truncate()
+                .shrink(),
+        )
+        .child(spacer())
+        .children(on.then(|| icon(&icons::CHECK, 14.0).color(look.muted())))
+}
+
+/// The open filter: its property, its condition (a list to pick from when opened), and the
+/// value: a choice for selects and statuses, typed for anything else.
+fn rule_editor(s: &App, i: usize, rule: &filters::Rule, column: &Column, look: &Look) -> El {
+    let head = row()
+        .key("rule-head")
+        .w_full()
+        .h(30.0)
+        .pl(8.0)
+        .gap(4.0)
+        .center_y()
+        .child(
+            text(column.name.clone())
+                .font(look.style(13.0, 18.0, 500.0))
+                .color(look.muted())
+                .truncate()
+                .shrink(),
+        )
+        .child(
+            row()
+                .key("rule-op")
+                .h(24.0)
+                .px(6.0)
+                .gap(2.0)
+                .radius(6.0)
+                .center_y()
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(format!("Condition: {}", rule.op.label()))
+                .child(
+                    text(rule.op.label())
+                        .font(look.style(13.0, 18.0, 500.0))
+                        .color(look.text()),
+                )
+                .child(icon(&icons::CHEVRON_DOWN, 12.0).color(look.muted()))
+                .on_press(|s: &mut App| s.db.op_open = !s.db.op_open),
+        )
+        .child(spacer())
+        .child(
+            row()
+                .key("rule-remove")
+                .size(26.0, 26.0)
+                .radius(6.0)
+                .center()
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label("Delete filter")
+                .child(icon(&icons::TRASH, 14.0).color(look.muted()))
+                .on_press(move |s: &mut App| s.remove_filter(i)),
+        );
+    let mut body = col().key("rule-editor").w_full().gap(2.0).child(head);
+    if s.db.op_open {
+        for &op in filters::ops_for(&column.kind) {
+            body = body.child(
+                pick_row(
+                    format!("op-{}", op.label()),
+                    op.label().to_owned(),
+                    op == rule.op,
+                    None,
+                    look,
+                )
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.set_filter_op(i, op);
+                    tx.focus("rule-value", false);
+                }),
+            );
+        }
+        return body;
+    }
+    if !rule.op.takes_value() {
+        return body;
+    }
+    if !column.options.is_empty() {
+        let value = s
+            .live_rules()
+            .get(i)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        for (opt, tint) in &column.options {
+            let o = opt.clone();
+            let dot = row()
+                .size(10.0, 10.0)
+                .radius(5.0)
+                .fill(tint.map_or(look.faint(), |t| look.tint(t)));
+            body = body.child(
+                pick_row(
+                    format!("rule-opt-{opt}"),
+                    opt.clone(),
+                    value == *opt,
+                    Some(dot),
+                    look,
+                )
+                .on_press(move |s: &mut App| s.set_filter_value(i, &o)),
+            );
+        }
+        return body;
+    }
+    let hint = match column.kind.as_str() {
+        "date" | "created_time" | "last_edited_time" => "YYYY-MM-DD",
+        "number" => "A number",
+        _ => "Type a value…",
+    };
+    body.child(
+        row().w_full().px(2.0).pb(2.0).child(
+            text_input(&s.rule_edit, look.style(14.0, 20.0, 400.0))
+                .key("rule-value")
+                .w_full()
+                .h(32.0)
+                .px(8.0)
+                .radius(8.0)
+                .fill(look.wash())
+                .single_line()
+                .color(look.text())
+                .caret(look.fg(1.0), look.fg(0.18))
+                .placeholder(hint, look.faint())
+                .label(format!("{} {}", column.name, rule.op.label()))
+                .on_edit(|s: &mut App| &mut s.rule_edit)
+                .on_submit(|s: &mut App, _: &mut Tx| s.close_filter())
+                .on_escape(|s: &mut App, _: &mut Tx| s.close_filter()),
+        ),
+    )
 }
 
 fn row_title(r: &Row) -> String {

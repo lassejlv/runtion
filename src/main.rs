@@ -16,6 +16,7 @@ mod database;
 mod demo;
 mod editing;
 mod editor;
+mod filters;
 mod icons;
 mod notion;
 mod paste;
@@ -147,6 +148,9 @@ pub enum MenuAt {
     Prop(String),
     /// The same for another row than the open page: a table cell or the side peek.
     Cell(String, String),
+    /// The database's Filter and Sort buttons' property lists.
+    AddFilter,
+    AddSort,
     /// The emoji picker for the page's icon.
     Icon,
     /// The cover gallery.
@@ -168,12 +172,16 @@ pub enum Comments {
 pub struct DbView {
     /// The saved view showing, by id; `None` is the first.
     pub view: Option<String>,
+    /// Filters and sorts built with the Filter and Sort buttons.
+    pub rules: Vec<filters::Rule>,
+    pub sorts: Vec<(usize, bool)>,
+    /// The filter being edited, by index, and whether its conditions are listed.
+    pub rule_open: Option<usize>,
+    pub op_open: bool,
     /// The month a calendar view shows, when moved off the one it opened on.
     pub month: Option<(i32, u32)>,
     pub board: bool,
     pub filter: String,
-    /// Column index and ascending.
-    pub sort: Option<(usize, bool)>,
 }
 
 /// Where the updater is.
@@ -294,6 +302,8 @@ pub struct App {
     pub recent: Vec<String>,
     /// A view's rows are on their way.
     pub view_loading: bool,
+    /// The value being typed into the open filter.
+    pub rule_edit: TextEdit,
     /// When to look whether the open page changed in Notion, and when to sync the sidebar.
     next_refresh: f64,
     next_sync: f64,
@@ -402,6 +412,7 @@ impl App {
             favorites: Vec::new(),
             recent: Vec::new(),
             view_loading: false,
+            rule_edit: TextEdit::new(""),
             next_refresh: 0.0,
             next_sync: 0.0,
             quiet_sync: false,
@@ -1949,7 +1960,7 @@ impl App {
         };
         let (columns, source) = (columns.clone(), source.clone());
         self.db.view = Some(id.to_owned());
-        self.db.sort = None;
+        self.reset_rules();
         if self.worker.is_some() && !source.is_empty() {
             self.view_loading = true;
             self.send(Job::QueryView {
@@ -1963,11 +1974,115 @@ impl App {
         }
     }
 
+    /// "Filter" → a property: a new filter on it, open to set.
+    pub fn add_filter(&mut self, column: usize, kind: &str) {
+        self.close_filter();
+        self.db.rules.push(filters::Rule::new(column, kind));
+        self.open_filter(self.db.rules.len() - 1);
+    }
+
+    pub fn open_filter(&mut self, i: usize) {
+        self.close_filter();
+        let Some(rule) = self.db.rules.get(i) else {
+            return;
+        };
+        let mut edit = TextEdit::new(rule.value.as_str());
+        edit.set_caret(rule.value.len());
+        edit.focused = true;
+        self.rule_edit = edit;
+        self.db.rule_open = Some(i);
+        self.db.op_open = false;
+        self.menu = None;
+    }
+
+    /// Keeps what was typed into the open filter and closes it.
+    pub fn close_filter(&mut self) {
+        if let Some(rule) = self
+            .db
+            .rule_open
+            .take()
+            .and_then(|i| self.db.rules.get_mut(i))
+        {
+            rule.value.clone_from(&self.rule_edit.text);
+        }
+        self.db.op_open = false;
+        self.rule_edit = TextEdit::new("");
+    }
+
+    /// Takes every filter and sort off.
+    pub fn reset_rules(&mut self) {
+        self.close_filter();
+        self.db.rules.clear();
+        self.db.sorts.clear();
+    }
+
+    pub fn set_filter_op(&mut self, i: usize, op: filters::Op) {
+        if let Some(rule) = self.db.rules.get_mut(i) {
+            rule.op = op;
+        }
+        self.db.op_open = false;
+    }
+
+    /// A select, status or multi-select filter's value, picked from its choices.
+    pub fn set_filter_value(&mut self, i: usize, value: &str) {
+        if let Some(rule) = self.db.rules.get_mut(i) {
+            rule.value = value.to_owned();
+        }
+        if self.db.rule_open == Some(i) {
+            self.rule_edit = TextEdit::new(value);
+        }
+    }
+
+    pub fn remove_filter(&mut self, i: usize) {
+        if self.db.rule_open == Some(i) {
+            self.db.rule_open = None;
+        }
+        if i < self.db.rules.len() {
+            self.db.rules.remove(i);
+        }
+    }
+
+    /// The filters as they apply now: the open one with what's being typed into it.
+    pub fn live_rules(&self) -> Vec<(filters::Rule, String)> {
+        self.db
+            .rules
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let v = if self.db.rule_open == Some(i) {
+                    self.rule_edit.text.clone()
+                } else {
+                    r.value.clone()
+                };
+                (r.clone(), v)
+            })
+            .collect()
+    }
+
+    pub fn add_sort(&mut self, column: usize) {
+        self.menu = None;
+        self.db.sorts.retain(|(c, _)| *c != column);
+        self.db.sorts.push((column, true));
+    }
+
+    pub fn flip_sort(&mut self, i: usize) {
+        if let Some(s) = self.db.sorts.get_mut(i) {
+            s.1 = !s.1;
+        }
+    }
+
+    pub fn remove_sort(&mut self, i: usize) {
+        if i < self.db.sorts.len() {
+            self.db.sorts.remove(i);
+        }
+    }
+
+    /// A column header's click: ascending, then descending, then unsorted.
     pub fn sort_by(&mut self, column: usize) {
-        self.db.sort = match self.db.sort {
-            Some((c, true)) if c == column => Some((c, false)),
-            Some((c, false)) if c == column => None,
-            _ => Some((column, true)),
+        self.db.sorts = match self.db.sorts.as_slice() {
+            [(c, true)] if *c == column => vec![(column, false)],
+            [(c, false)] if *c == column => Vec::new(),
+            _ => vec![(column, true)],
         };
     }
 
@@ -2599,9 +2714,18 @@ fn spec() -> AppSpec<App> {
             }),
             ("database-sorted", |s| {
                 s.navigate("roadmap", true);
-                s.db.sort = Some((1, true));
+                s.db.sorts = vec![(1, true)];
                 s.db.filter = "progress".into();
                 s.db_filter = TextEdit::new("progress");
+            }),
+            ("filters", |s| {
+                s.navigate("roadmap", true);
+                s.db.sorts = vec![(3, false)];
+                s.add_filter(2, "rich_text");
+                s.rule_edit = TextEdit::new("Lasse");
+                s.close_filter();
+                s.add_filter(1, "status");
+                s.set_filter_value(1, "In progress");
             }),
             ("row", |s| {
                 s.navigate("roadmap", true);

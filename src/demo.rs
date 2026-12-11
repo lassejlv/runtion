@@ -230,7 +230,11 @@ fn roadmap_views() -> Vec<View> {
         view("v-gallery", "Gallery", "gallery"),
         View {
             shown: vec!["name".into(), "owner".into()],
-            ..view("v-list", "Owners", "list")
+            ..view("v-list", "Owners", "table")
+        },
+        View {
+            shown: vec!["name".into(), "status".into()],
+            ..view("v-items", "List", "list")
         },
     ]
 }

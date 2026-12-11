@@ -7,6 +7,7 @@ use crate::App;
 use crate::blocks::{cell, database_header};
 use crate::icons;
 use crate::notion::{Body, Doc, Icon as PageIcon, Row, natural_key};
+use crate::view::page_icon;
 use crate::view::{GUTTER, Look, READING_W};
 
 /// The rows the table shows: those holding every word of the filter, in the chosen order.
@@ -316,9 +317,12 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
                 .child(database_header(s, d, look, layer))
                 .children((!views.is_empty()).then(|| view_tabs(s, views, view, look)))
                 .child(bar)
-                .child(match grouped {
-                    Some(g) => board(&shown, columns, g, look),
-                    None => col()
+                .child(match (grouped, view.map(|v| v.layout.as_str())) {
+                    (Some(g), _) => board(&shown, columns, g, look),
+                    (None, Some("list")) => list(&shown, columns, &vis, look),
+                    (None, Some("gallery")) => gallery(&shown, columns, &vis, look),
+                    (None, Some("calendar")) => calendar(s, &shown, columns, view, look),
+                    _ => col()
                         .key("db-table-scroll")
                         .w_full()
                         .child(table)
@@ -328,6 +332,280 @@ pub fn database(s: &App, d: &Doc, look: &Look, layer: &mut Vec<El>) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
+}
+
+fn row_title(r: &Row) -> String {
+    if r.title.trim().is_empty() {
+        "Untitled".to_owned()
+    } else {
+        r.title.clone()
+    }
+}
+
+/// A row's other values worth showing: the view's columns, skipping the title and blanks.
+fn row_values<'a>(r: &'a Row, vis: &'a [usize]) -> impl Iterator<Item = &'a crate::notion::Cell> {
+    vis.iter()
+        .filter(|&&i| i != 0)
+        .filter_map(move |&i| r.cells.get(i))
+        .filter(|c| c.check == Some(true) || (c.check.is_none() && !c.text.trim().is_empty()))
+}
+
+/// The list layout: one line per row, its icon and title, its values at the end.
+fn list(rows: &[&Row], _columns: &[crate::notion::Column], vis: &[usize], look: &Look) -> El {
+    let mut out = col().key("db-list").w_full();
+    for r in rows {
+        let id = r.id.clone();
+        let mut line = row()
+            .key(format!("item-{}", r.id))
+            .w_full()
+            .h(40.0)
+            .px(8.0)
+            .gap(10.0)
+            .center_y()
+            .radius(6.0)
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("link")
+            .label(row_title(r))
+            .on_press(move |s: &mut App| s.open_row(&id))
+            .child(page_icon(&r.icon, crate::notion::Kind::Page, 18.0, look))
+            .child(
+                text(row_title(r))
+                    .font(look.style(14.0, 20.0, 500.0))
+                    .color(look.text())
+                    .truncate()
+                    .shrink(),
+            )
+            .child(spacer());
+        for c in row_values(r, vis) {
+            line = line.child(cell(c, look));
+        }
+        out = out.child(line);
+    }
+    out
+}
+
+/// The gallery layout: a card per row, its icon over a preview, its title and values.
+fn gallery(rows: &[&Row], _columns: &[crate::notion::Column], vis: &[usize], look: &Look) -> El {
+    let mut grid = col().key("db-gallery").w_full().gap(14.0);
+    for chunk in rows.chunks(3) {
+        let mut line = row().w_full().gap(14.0);
+        for r in chunk {
+            let id = r.id.clone();
+            let mut card = col()
+                .key(format!("tile-{}", r.id))
+                .grow(1.0)
+                .min_w(0.0)
+                .radius(10.0)
+                .continuous_corners()
+                .clip_rounded(10.0)
+                .border(1.0, look.line())
+                .hover_fill(look.wash())
+                .cursor(Cursor::Pointer)
+                .role("link")
+                .label(row_title(r))
+                .on_press(move |s: &mut App| s.open_row(&id))
+                .child(
+                    row()
+                        .w_full()
+                        .h(120.0)
+                        .center()
+                        .fill(look.wash())
+                        .child(page_icon(&r.icon, crate::notion::Kind::Page, 36.0, look)),
+                );
+            let mut body = col().w_full().padding(12.0).gap(6.0).child(
+                text(row_title(r))
+                    .font(look.style(14.0, 20.0, 500.0))
+                    .color(look.text())
+                    .truncate(),
+            );
+            for c in row_values(r, vis) {
+                body = body.child(row().min_w(0.0).child(cell(c, look)));
+            }
+            card = card.child(body);
+            line = line.child(card);
+        }
+        for _ in chunk.len()..3 {
+            line = line.child(el().grow(1.0));
+        }
+        grid = grid.child(line);
+    }
+    grid
+}
+
+/// Days in a month of the Gregorian calendar.
+fn days_in(year: i32, month: u32) -> u32 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// The weekday of a date, Monday 0 to Sunday 6.
+fn weekday(year: i32, month: u32, day: u32) -> u32 {
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if month < 3 { year - 1 } else { year };
+    let sunday0 =
+        (y + y / 4 - y / 100 + y / 400 + T[month as usize - 1] + day as i32).rem_euclid(7);
+    ((sunday0 + 6) % 7) as u32
+}
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The calendar layout: the month as a grid of days, Monday first, each row on the day of the
+/// view's date property, with the month's arrows above.
+fn calendar(
+    s: &App,
+    rows: &[&Row],
+    columns: &[crate::notion::Column],
+    view: Option<&crate::notion::View>,
+    look: &Look,
+) -> El {
+    let k = &look.k;
+    let dc = view
+        .and_then(|v| v.date.as_ref())
+        .and_then(|d| columns.iter().position(|c| &c.id == d))
+        .or_else(|| columns.iter().position(|c| c.kind == "date"));
+    let Some(dc) = dc else {
+        return text("This view has no date property to lay its pages out by.")
+            .font(k.ty.ui)
+            .color(look.muted());
+    };
+    let date_of = |r: &Row| -> Option<(i32, u32, u32)> {
+        let raw = &r.cells.get(dc)?.raw;
+        let mut parts = raw.get(..10)?.split('-');
+        Some((
+            parts.next()?.parse().ok()?,
+            parts.next()?.parse().ok()?,
+            parts.next()?.parse().ok()?,
+        ))
+    };
+    let (year, month) = s.db.month.unwrap_or_else(|| {
+        rows.iter()
+            .filter_map(|r| date_of(r))
+            .min()
+            .map_or_else(crate::style::this_month, |(y, m, _)| (y, m))
+    });
+    let step = |dy: i32| {
+        move |s: &mut App| {
+            let (y, m) = (year, month as i32 - 1 + dy);
+            s.db.month = Some((y + m.div_euclid(12), (m.rem_euclid(12) + 1) as u32));
+        }
+    };
+    let arrow = |key: &str, glyph: &'static rune::Icon, label: &str| {
+        row()
+            .key(key.to_owned())
+            .size(28.0, 28.0)
+            .center()
+            .radius(6.0)
+            .hover_fill(look.wash())
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(label.to_owned())
+            .child(icon(glyph, 16.0).color(look.muted()))
+    };
+    let head = row()
+        .key("cal-head")
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .child(
+            text(format!("{} {year}", MONTHS[month as usize - 1]))
+                .font(look.style(15.0, 22.0, 600.0))
+                .color(look.text()),
+        )
+        .child(spacer())
+        .child(arrow("cal-prev", &icons::CHEVRON_LEFT, "Previous month").on_press(step(-1)))
+        .child(arrow("cal-next", &icons::CHEVRON_RIGHT, "Next month").on_press(step(1)));
+    let mut days = row().w_full();
+    for name in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] {
+        days = days.child(
+            text(name)
+                .font(look.style(12.0, 16.0, 500.0))
+                .color(look.faint())
+                .grow(1.0)
+                .px(6.0)
+                .pb(6.0),
+        );
+    }
+    let lead = weekday(year, month, 1);
+    let n = days_in(year, month);
+    let weeks = (lead + n).div_ceil(7);
+    let mut grid = col()
+        .key("db-calendar")
+        .w_full()
+        .border_sides([1.0, 0.0, 0.0, 1.0], look.line());
+    for w in 0..weeks {
+        let mut week = row().w_full();
+        for d in 0..7 {
+            let slot = w * 7 + d;
+            let day = (slot >= lead && slot < lead + n).then(|| slot - lead + 1);
+            let mut cell_el = col()
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(96.0)
+                .padding(4.0)
+                .gap(3.0)
+                .border_sides([0.0, 1.0, 1.0, 0.0], look.line());
+            if let Some(day) = day {
+                cell_el = cell_el.key(format!("day-{day}")).child(
+                    text(day.to_string())
+                        .font(look.style(12.0, 16.0, 500.0))
+                        .color(look.muted())
+                        .px(4.0),
+                );
+                for r in rows
+                    .iter()
+                    .filter(|r| date_of(r) == Some((year, month, day)))
+                {
+                    let id = r.id.clone();
+                    cell_el = cell_el.child(
+                        row()
+                            .key(format!("event-{}", r.id))
+                            .w_full()
+                            .h(24.0)
+                            .px(6.0)
+                            .gap(4.0)
+                            .center_y()
+                            .radius(5.0)
+                            .fill(look.wash())
+                            .border(1.0, look.line())
+                            .hover_fill(look.selected())
+                            .cursor(Cursor::Pointer)
+                            .role("link")
+                            .label(row_title(r))
+                            .on_press(move |s: &mut App| s.open_row(&id))
+                            .child(
+                                text(row_title(r))
+                                    .font(look.style(12.0, 16.0, 500.0))
+                                    .color(look.text())
+                                    .truncate(),
+                            ),
+                    );
+                }
+            } else {
+                cell_el = cell_el.fill(look.wash());
+            }
+            week = week.child(cell_el);
+        }
+        grid = grid.child(week);
+    }
+    col().w_full().gap(10.0).child(head).child(days).child(grid)
 }
 
 /// The database's saved views as tabs, each with its layout's icon; the open one underlined.

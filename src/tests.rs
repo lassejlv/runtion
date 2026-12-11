@@ -919,6 +919,30 @@ fn a_databases_saved_views_show_as_tabs() {
 }
 
 #[test]
+fn calendar_gallery_and_list_views_lay_rows_out() {
+    let mut rt = runtime();
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "view-v-calendar");
+    assert!(rt.find("db-calendar").is_some());
+    assert!(
+        rt.find("day-18/event-r2").is_some(),
+        "a row sits on its date's day"
+    );
+    tap(&mut rt, "cal-next");
+    assert_eq!(rt.state.db.month, Some((2027, 1)));
+    assert!(
+        rt.find("day-8/event-r4").is_some(),
+        "and the next month shows its own"
+    );
+    tap(&mut rt, "view-v-gallery");
+    tap(&mut rt, "tile-r3");
+    assert_eq!(rt.state.current.as_deref(), Some("r3"));
+    tap(&mut rt, "back");
+    tap(&mut rt, "view-v-items");
+    assert!(rt.find("db-list/item-r1").is_some());
+}
+
+#[test]
 fn ctrl_return_ticks_the_todo_being_edited() {
     let mut rt = runtime();
     tap(&mut rt, "b-h-t2/text");

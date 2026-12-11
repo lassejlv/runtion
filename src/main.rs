@@ -145,6 +145,8 @@ pub enum Comments {
 pub struct DbView {
     /// The saved view showing, by id; `None` is the first.
     pub view: Option<String>,
+    /// The month a calendar view shows, when moved off the one it opened on.
+    pub month: Option<(i32, u32)>,
     pub board: bool,
     pub filter: String,
     /// Column index and ascending.
@@ -2374,6 +2376,18 @@ fn spec() -> AppSpec<App> {
             }),
             ("trip", |s| s.navigate("trip", true)),
             ("database", |s| s.navigate("roadmap", true)),
+            ("calendar", |s| {
+                s.navigate("roadmap", true);
+                s.select_view("v-calendar");
+            }),
+            ("gallery", |s| {
+                s.navigate("roadmap", true);
+                s.select_view("v-gallery");
+            }),
+            ("list", |s| {
+                s.navigate("roadmap", true);
+                s.select_view("v-items");
+            }),
             ("database-sorted", |s| {
                 s.navigate("roadmap", true);
                 s.db.sort = Some((1, true));

@@ -1270,6 +1270,24 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: f32) -> Toolba
                 s.ask_trash(&e);
             }),
     );
+    let words = s
+        .current_doc()
+        .filter(|_| open && kind == Kind::Page)
+        .and_then(|d| match &d.body {
+            Body::Page { blocks, .. } => Some(crate::notion::word_count(blocks)),
+            Body::Database { .. } => None,
+        });
+    let menu = match words {
+        Some(n) => menu.separator().item(
+            nu::DropdownMenuItem::new(
+                "page-words",
+                format!("Word count: {}", crate::notion::thousands(n)),
+            )
+            .icon(&icons::ALIGN_LEFT)
+            .disabled(true),
+        ),
+        None => menu,
+    };
     trailing = trailing.child(crate::ui::dropdown(menu, look, layer));
     Toolbar::new()
         .leading(row().gap(8.0).center_y().min_w(0.0).child(nav).child(tabs))

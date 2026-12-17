@@ -932,6 +932,46 @@ pub fn list_at<'a>(
     (list, owner)
 }
 
+/// The words in a page's text blocks and their children, table cells included, as Notion's page
+/// menu counts them. Code blocks and equations, block or inline, are not words.
+pub fn word_count(blocks: &[Block]) -> usize {
+    fn words(t: &Text) -> usize {
+        let mut s = String::new();
+        for r in &t.0 {
+            match r.atom {
+                Some(Atom::Equation(_)) => s.push(' '),
+                _ => s.push_str(&r.text),
+            }
+        }
+        s.split_whitespace()
+            .filter(|w| w.chars().any(char::is_alphanumeric))
+            .count()
+    }
+    blocks
+        .iter()
+        .map(|b| {
+            let own = match &b.kind {
+                BlockKind::TableRow(cells) => cells.iter().map(words).sum(),
+                k => k.text().map_or(0, words),
+            };
+            own + word_count(&b.children)
+        })
+        .sum()
+}
+
+/// `n` with commas between thousands: 1234 as "1,234".
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn find_block_mut<'a>(blocks: &'a mut [Block], id: &str) -> Option<&'a mut Block> {
     for b in blocks {
         if b.id == id {

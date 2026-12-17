@@ -205,3 +205,139 @@ fn copying_while_an_image_is_uploading_does_not_export_local_addresses() {
     assert!(!md.contains("local:"));
     assert!(status.contains("only"));
 }
+
+#[test]
+fn word_count_reads_nested_text_and_skips_code_and_equations() {
+    use notion::{Atom, Block, BlockKind as K, Icon, Run, word_count};
+    let toggle = Block::new("tg", K::Toggle(Text::plain("How sync works"))).with(vec![
+        Block::new("tg-p", K::Paragraph(Text::plain("Jobs run on a worker."))),
+        Block::new(
+            "tg-code",
+            K::Code {
+                code: "let words = many words here".into(),
+                language: "rust".into(),
+            },
+        ),
+    ]);
+    let callout = Block::new(
+        "co",
+        K::Callout {
+            icon: Icon::Emoji("👋".into()),
+            text: Text::plain("Press ⌘ K to search"),
+        },
+    )
+    .with(vec![Block::new(
+        "co-b",
+        K::Bulleted(Text(vec![
+            Run {
+                text: "Keeps bo".into(),
+                ..Run::default()
+            },
+            Run {
+                text: "ld text".into(),
+                bold: true,
+                ..Run::default()
+            },
+            Run {
+                text: "E = mc^2".into(),
+                atom: Some(Atom::Equation("E = mc^2".into())),
+                ..Run::default()
+            },
+        ])),
+    )]);
+    let table = Block::new("tb", K::Table { header_row: true }).with(vec![
+        Block::new(
+            "tb-0",
+            K::TableRow(vec![Text::plain("Title"), Text::plain("By")]),
+        ),
+        Block::new(
+            "tb-1",
+            K::TableRow(vec![
+                Text::plain("Out of the Tar Pit"),
+                Text::plain("Moseley and Marks"),
+            ]),
+        ),
+    ]);
+    let columns =
+        Block::new("cols", K::Columns).with(vec![Block::new("col", K::Column).with(vec![
+            Block::new(
+                "deep",
+                K::Quote(Text::plain("make it work — make it right")),
+            ),
+        ])]);
+    let page = vec![
+        Block::new(
+            "h",
+            K::Heading {
+                level: 1,
+                text: Text::plain("This week"),
+                toggle: false,
+            },
+        ),
+        toggle,
+        callout,
+        table,
+        columns,
+        Block::new("eq", K::Equation("t = n / 100".into())),
+        Block::new(
+            "code",
+            K::Code {
+                code: "cargo run --release".into(),
+                language: "shell".into(),
+            },
+        ),
+        Block::new("empty", K::Paragraph(Text::default())),
+    ];
+    assert_eq!(word_count(&page[..1]), 2, "heading");
+    assert_eq!(
+        word_count(&page[1..2]),
+        3 + 5,
+        "toggle and its children, not its code"
+    );
+    assert_eq!(
+        word_count(&page[2..3]),
+        4 + 3,
+        "callout, its child, no inline equation"
+    );
+    assert_eq!(word_count(&page[3..4]), 2 + 8, "every table cell");
+    assert_eq!(
+        word_count(&page[4..5]),
+        6,
+        "inside columns, dashes aren't words"
+    );
+    assert_eq!(word_count(&page[5..]), 0, "equations, code and empty lines");
+    assert_eq!(word_count(&page), 33);
+}
+
+#[test]
+fn word_counts_group_thousands() {
+    use notion::thousands;
+    assert_eq!(thousands(0), "0");
+    assert_eq!(thousands(999), "999");
+    assert_eq!(thousands(1_234), "1,234");
+    assert_eq!(thousands(12_345), "12,345");
+    assert_eq!(thousands(1_234_567), "1,234,567");
+}
+
+#[test]
+fn the_page_menu_ends_with_a_word_count_but_a_database_has_none() {
+    let mut rt = runtime();
+    tap(&mut rt, "more");
+    let (_, words_y) = rt
+        .find("page-menu-item-page-words")
+        .expect("no word count on a page");
+    let (_, trash_y) = rt.find("page-menu-item-page-trash").unwrap();
+    assert!(words_y > trash_y, "the count sits at the very bottom");
+    tap(&mut rt, "page-menu-item-page-words");
+    assert_eq!(
+        rt.state.menu,
+        Some(MenuAt::Page),
+        "the count isn't a command"
+    );
+
+    rt.update(|s, _| s.menu = None);
+    tap(&mut rt, "nav-roadmap");
+    tap(&mut rt, "more");
+    assert!(rt.find("page-menu-item-page-trash").is_some());
+    assert!(rt.find("page-menu-item-page-words").is_none());
+}

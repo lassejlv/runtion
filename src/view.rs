@@ -1273,7 +1273,7 @@ fn toolbar(s: &App, look: &Look, layer: &mut Vec<El>, tabs_width: f32) -> Toolba
     let words = s
         .current_doc()
         .filter(|_| open && kind == Kind::Page)
-        .and_then(|d| match &d.body {
+        .and_then(|d| match &crate::export::snapshot(s, d).body {
             Body::Page { blocks, .. } => Some(crate::notion::word_count(blocks)),
             Body::Database { .. } => None,
         });

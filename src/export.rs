@@ -255,7 +255,7 @@ pub fn inline(t: &Text) -> String {
 
 /// Take the same values the user can see without committing the editors,
 /// moving focus, touching Undo history or sending any writes.
-fn snapshot<'a>(s: &crate::App, doc: &'a Doc) -> std::borrow::Cow<'a, Doc> {
+pub fn snapshot<'a>(s: &crate::App, doc: &'a Doc) -> std::borrow::Cow<'a, Doc> {
     use crate::{editor, notion};
     use std::borrow::Cow;
     if s.current.as_ref() != Some(&doc.id)

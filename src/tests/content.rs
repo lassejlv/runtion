@@ -341,3 +341,25 @@ fn the_page_menu_ends_with_a_word_count_but_a_database_has_none() {
     assert!(rt.find("page-menu-item-page-trash").is_some());
     assert!(rt.find("page-menu-item-page-words").is_none());
 }
+
+#[test]
+fn the_word_count_includes_a_line_still_being_typed() {
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.preview_local();
+        s.new_page(tx);
+    });
+    settle(&mut rt);
+    type_text(&mut rt, "Weekend plans");
+    press(&mut rt, Key::Enter, false);
+    type_text(&mut rt, "Book the train and pack the camera");
+    assert_eq!(rt.state.draft.text, "Book the train and pack the camera");
+    tap(&mut rt, "more");
+    let shown = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("page-menu-item-page-words"))
+        .and_then(|e| e.label)
+        .expect("a word count");
+    assert_eq!(shown, "Word count: 7");
+}

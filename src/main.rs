@@ -731,9 +731,9 @@ impl App {
             .items
             .iter()
             .filter(|i| match (&i.parent, parent) {
-                (Parent::Database(_), _) => false,
+                (Parent::Database(_), Some(_)) => false,
                 (Parent::Page(p), Some(want)) => p == want,
-                (Parent::Page(p), None) => !known.contains(p.as_str()),
+                (Parent::Page(p) | Parent::Database(p), None) => !known.contains(p.as_str()),
                 (Parent::Workspace | Parent::Block(_), None) => true,
                 (_, Some(_)) => false,
             })
@@ -1101,6 +1101,7 @@ impl App {
             if !self.needs_reconnect() {
                 self.sync = Sync::Loading;
             }
+            self.quiet_sync = false;
             self.send(Job::Sync);
         }
         if let Some(id) = self.current.clone() {

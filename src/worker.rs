@@ -538,6 +538,40 @@ impl Job {
     }
 }
 
+/// What a read reports when its thread stops before answering, so nothing waits on it forever.
+fn unfinished(job: &Job) -> Option<Done> {
+    let error = || CRASHED.to_owned();
+    Some(match job {
+        Job::Sync => Done::SyncFailed(error()),
+        Job::Open { seq: 0, id, .. } => Done::PeekFailed {
+            id: id.clone(),
+            error: error(),
+        },
+        Job::Open { seq, .. } => Done::OpenFailed {
+            seq: *seq,
+            error: error(),
+        },
+        Job::QueryView { db, view, .. } => Done::ViewRows {
+            db: db.clone(),
+            view: view.clone(),
+            rows: Err(error()),
+        },
+        Job::Comments { page } => Done::Comments {
+            page: page.clone(),
+            comments: Err(error()),
+        },
+        Job::Children { page, block } => Done::Children {
+            page: page.clone(),
+            block: block.clone(),
+            children: Err(error()),
+        },
+        Job::Inline { id } => Done::InlineFailed { id: id.clone() },
+        _ => return None,
+    })
+}
+
+const CRASHED: &str = "Runtion couldn’t read Notion’s answer. Try again.";
+
 fn credential_scope(token: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("credential:{:x}", Sha256::digest(token.as_bytes()))
@@ -711,149 +745,157 @@ impl Worker {
         };
         let disk = self.scope.is_some();
         let first = disk && matches!(job, Job::Sync) && self.first_sync.replace(false);
+        let unfinished = unfinished(&job);
         let spawned = std::thread::Builder::new()
             .name("runtion-notion".into())
-            .spawn(move || match job {
-                Job::Sync => {
-                    if first {
-                        post(Done::CachedSession {
-                            identity: cache::load_identity(&token),
-                            drafts: cache::load_drafts(&token).unwrap_or_default(),
+            .spawn(move || {
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
+                    Job::Sync => {
+                        if first {
+                            post(Done::CachedSession {
+                                identity: cache::load_identity(&token),
+                                drafts: cache::load_drafts(&token).unwrap_or_default(),
+                            });
+                        }
+                        if first && let Some((items, name)) = cache::load_items(&token) {
+                            post(Done::Cached { items, name });
+                        }
+                        match client.workspace() {
+                            Ok(items) => {
+                                let me = client.me().ok();
+                                let name = me.as_ref().and_then(|m| m.first_name.clone());
+                                post(Done::Synced { items, name, me });
+                            }
+                            Err(e) => post(Done::SyncFailed(e)),
+                        }
+                    }
+                    Job::QueryView {
+                        db,
+                        view,
+                        source,
+                        columns,
+                        filter,
+                        sorts,
+                        cursor,
+                    } => {
+                        let append = cursor.is_some();
+                        let columns = if columns.is_empty() {
+                            client.columns(&source)
+                        } else {
+                            Ok(columns)
+                        };
+                        let result = columns.and_then(|cols| {
+                            let batch = client.query_rows(
+                                &source,
+                                &cols,
+                                filter.as_ref(),
+                                sorts.as_ref(),
+                                cursor,
+                            )?;
+                            Ok((cols, batch))
+                        });
+                        match result {
+                            Ok((columns, batch)) => post(Done::ViewLoaded {
+                                db,
+                                view,
+                                source,
+                                columns,
+                                batch,
+                                append,
+                            }),
+                            Err(error) => post(Done::ViewRows {
+                                db,
+                                view,
+                                rows: Err(error),
+                            }),
+                        }
+                    }
+                    Job::Refresh {
+                        id,
+                        kind,
+                        edited,
+                        view,
+                    } => {
+                        let changed = client.edited_at(&id, kind).is_ok_and(|e| e != edited);
+                        if changed && let Ok(doc) = client.open_view(&id, kind, view.as_deref()) {
+                            post(Done::Opened { seq: 0, doc });
+                        }
+                    }
+                    Job::Open {
+                        seq,
+                        id,
+                        kind,
+                        mut view,
+                    } => {
+                        if disk && let Some(doc) = cache::load_doc(&token, &id) {
+                            if view.is_none()
+                                && let crate::Body::Database { result_view, .. } = &doc.body
+                            {
+                                view.clone_from(result_view);
+                            }
+                            post(Done::CachedDoc { doc });
+                        }
+                        match client.open_view(&id, kind, view.as_deref()) {
+                            Ok(doc) => {
+                                post(Done::Opened { seq, doc });
+                            }
+                            Err(error) if seq == 0 => post(Done::PeekFailed { id, error }),
+                            Err(error) => post(Done::OpenFailed { seq, error }),
+                        }
+                    }
+                    Job::ScanComments { blocks } => {
+                        let mut found = Vec::new();
+                        for b in blocks {
+                            match client.comments(&b) {
+                                Ok(list) if !list.is_empty() => found.push((b, list)),
+                                Ok(_) => {}
+                                Err(_) => break,
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(350));
+                        }
+                        if !found.is_empty() {
+                            post(Done::BlockComments(found));
+                        }
+                    }
+                    Job::Children { page, block } => post(Done::Children {
+                        children: client.block_children(&block),
+                        page,
+                        block,
+                    }),
+                    Job::People => {
+                        if let Ok(people) = client.people() {
+                            post(Done::People(people));
+                        }
+                    }
+                    Job::Inline { id } => match client.inline_database(&id) {
+                        Ok(Some(doc)) => post(Done::Inline { doc }),
+                        Ok(None) => {}
+                        Err(_) => post(Done::InlineFailed { id }),
+                    },
+                    Job::Comments { page } => post(Done::Comments {
+                        comments: client.comments(&page),
+                        page,
+                    }),
+                    Job::Image { url } => {
+                        let cached = disk.then(|| cache::load_image(&token, &url)).flatten();
+                        let downloaded = cached.is_none();
+                        let bytes = cached.map_or_else(|| client.download(&url), Ok);
+                        post(Done::Image {
+                            bytes,
+                            url,
+                            downloaded,
                         });
                     }
-                    if first && let Some((items, name)) = cache::load_items(&token) {
-                        post(Done::Cached { items, name });
-                    }
-                    match client.workspace() {
-                        Ok(items) => {
-                            let me = client.me().ok();
-                            let name = me.as_ref().and_then(|m| m.first_name.clone());
-                            post(Done::Synced { items, name, me });
+                    mut write => {
+                        if let Some(d) = run(&client, &mut write) {
+                            post(d);
                         }
-                        Err(e) => post(Done::SyncFailed(e)),
                     }
-                }
-                Job::QueryView {
-                    db,
-                    view,
-                    source,
-                    columns,
-                    filter,
-                    sorts,
-                    cursor,
-                } => {
-                    let append = cursor.is_some();
-                    let columns = if columns.is_empty() {
-                        client.columns(&source)
-                    } else {
-                        Ok(columns)
-                    };
-                    let result = columns.and_then(|cols| {
-                        let batch = client.query_rows(
-                            &source,
-                            &cols,
-                            filter.as_ref(),
-                            sorts.as_ref(),
-                            cursor,
-                        )?;
-                        Ok((cols, batch))
-                    });
-                    match result {
-                        Ok((columns, batch)) => post(Done::ViewLoaded {
-                            db,
-                            view,
-                            source,
-                            columns,
-                            batch,
-                            append,
-                        }),
-                        Err(error) => post(Done::ViewRows {
-                            db,
-                            view,
-                            rows: Err(error),
-                        }),
-                    }
-                }
-                Job::Refresh {
-                    id,
-                    kind,
-                    edited,
-                    view,
-                } => {
-                    let changed = client.edited_at(&id, kind).is_ok_and(|e| e != edited);
-                    if changed && let Ok(doc) = client.open_view(&id, kind, view.as_deref()) {
-                        post(Done::Opened { seq: 0, doc });
-                    }
-                }
-                Job::Open {
-                    seq,
-                    id,
-                    kind,
-                    mut view,
-                } => {
-                    if disk && let Some(doc) = cache::load_doc(&token, &id) {
-                        if view.is_none()
-                            && let crate::Body::Database { result_view, .. } = &doc.body
-                        {
-                            view.clone_from(result_view);
-                        }
-                        post(Done::CachedDoc { doc });
-                    }
-                    match client.open_view(&id, kind, view.as_deref()) {
-                        Ok(doc) => {
-                            post(Done::Opened { seq, doc });
-                        }
-                        Err(error) if seq == 0 => post(Done::PeekFailed { id, error }),
-                        Err(error) => post(Done::OpenFailed { seq, error }),
-                    }
-                }
-                Job::ScanComments { blocks } => {
-                    let mut found = Vec::new();
-                    for b in blocks {
-                        match client.comments(&b) {
-                            Ok(list) if !list.is_empty() => found.push((b, list)),
-                            Ok(_) => {}
-                            Err(_) => break,
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(350));
-                    }
-                    if !found.is_empty() {
-                        post(Done::BlockComments(found));
-                    }
-                }
-                Job::Children { page, block } => post(Done::Children {
-                    children: client.block_children(&block),
-                    page,
-                    block,
-                }),
-                Job::People => {
-                    if let Ok(people) = client.people() {
-                        post(Done::People(people));
-                    }
-                }
-                Job::Inline { id } => match client.inline_database(&id) {
-                    Ok(Some(doc)) => post(Done::Inline { doc }),
-                    Ok(None) => {}
-                    Err(_) => post(Done::InlineFailed { id }),
-                },
-                Job::Comments { page } => post(Done::Comments {
-                    comments: client.comments(&page),
-                    page,
-                }),
-                Job::Image { url } => {
-                    let cached = disk.then(|| cache::load_image(&token, &url)).flatten();
-                    let downloaded = cached.is_none();
-                    let bytes = cached.map_or_else(|| client.download(&url), Ok);
-                    post(Done::Image {
-                        bytes,
-                        url,
-                        downloaded,
-                    });
-                }
-                mut write => {
-                    if let Some(d) = run(&client, &mut write) {
-                        post(d);
-                    }
+                }));
+                if ran.is_err()
+                    && let Some(d) = unfinished
+                {
+                    post(d);
                 }
             });
         if let Err(e) = spawned {

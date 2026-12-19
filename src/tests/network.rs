@@ -1,6 +1,6 @@
 use super::*;
 use crate::notion::Client;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -863,6 +863,197 @@ fn reopening_a_saved_view_queries_its_own_source_first() {
     assert_eq!(source, "active");
     assert_eq!(rows[0].id, "correct");
     assert_eq!(result_view.as_deref(), Some("v-board"));
+}
+
+/// A stand-in for Notion that answers by method and path, as many times as it's asked.
+fn routed(route: fn(&str) -> (u16, Value)) -> (String, Log) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let log: Log = Default::default();
+    let requests = Arc::clone(&log);
+    listener.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf = vec![];
+            let mut chunk = [0u8; 4096];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+                let req = String::from_utf8_lossy(&buf);
+                if let Some((head, data)) = req.split_once("\r\n\r\n") {
+                    let len = head
+                        .to_lowercase()
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length: ")?.parse::<usize>().ok())
+                        .unwrap_or_default();
+                    if data.len() >= len {
+                        break;
+                    }
+                }
+            }
+            let request = String::from_utf8_lossy(&buf);
+            let line = request.lines().next().unwrap_or_default().to_owned();
+            let target = line.rsplit_once(' ').map_or(line.as_str(), |(t, _)| t);
+            requests.lock().unwrap().push(target.to_owned());
+            let (status, body) = route(target);
+            let body = body.to_string();
+            let response = format!(
+                "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (url, log)
+}
+
+fn rich(text: &str) -> Value {
+    json!([{
+        "type": "text",
+        "text": { "content": text, "link": null },
+        "annotations": { "bold": false, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "default" },
+        "plain_text": text,
+        "href": null
+    }])
+}
+
+/// The one page a person shared: a row of a database they didn't share, as Notion's
+/// 2026-12-01 API returns it.
+fn shared_row() -> Value {
+    json!({
+        "object": "page",
+        "id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+        "created_time": "2026-12-14T09:00:00.000Z",
+        "last_edited_time": "2026-12-14T09:30:00.000Z",
+        "in_trash": false,
+        "icon": { "type": "emoji", "emoji": "📝" },
+        "cover": null,
+        "parent": {
+            "type": "data_source_id",
+            "data_source_id": "ds-0001",
+            "database_id": "db-not-shared"
+        },
+        "properties": {
+            "Name": { "id": "title", "type": "title", "title": rich("Launch notes") }
+        },
+        "url": "https://app.notion.com/p/0f1e2d3c4b5a49688776655443322110"
+    })
+}
+
+fn notion_with_a_shared_row(target: &str) -> (u16, Value) {
+    match target {
+        "POST /v1/search" => (
+            200,
+            json!({ "object": "list", "results": [shared_row()], "has_more": false, "next_cursor": null }),
+        ),
+        "GET /v1/users/me" => (
+            200,
+            json!({
+                "object": "user", "id": "bot-1", "type": "bot", "name": "Runtion",
+                "bot": { "owner": { "type": "workspace", "workspace": true }, "workspace_id": "ws-1", "workspace_name": "Ji's Notion" }
+            }),
+        ),
+        "GET /v1/pages/0f1e2d3c-4b5a-4968-8776-655443322110" => (200, shared_row()),
+        "GET /v1/data_sources/ds-0001" => (
+            200,
+            json!({ "object": "data_source", "id": "ds-0001", "properties": { "Name": { "id": "title", "type": "title", "title": {} } } }),
+        ),
+        "GET /v1/blocks/0f1e2d3c-4b5a-4968-8776-655443322110/children?page_size=100" => (
+            200,
+            json!({
+                "object": "list",
+                "results": [
+                    { "object": "block", "id": "b-1", "type": "heading_2", "has_children": false, "in_trash": false,
+                      "heading_2": { "rich_text": rich("Plan"), "color": "default", "is_toggleable": false } },
+                    { "object": "block", "id": "b-2", "type": "paragraph", "has_children": false, "in_trash": false,
+                      "paragraph": { "rich_text": rich("Ship on Friday."), "color": "default" } }
+                ],
+                "has_more": false,
+                "next_cursor": null
+            }),
+        ),
+        _ => (
+            404,
+            json!({ "object": "error", "status": 404, "code": "object_not_found", "message": "Not found" }),
+        ),
+    }
+}
+
+#[test]
+fn a_shared_database_row_opens_after_connecting() {
+    let (api, log) = routed(notion_with_a_shared_row);
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.clear_session();
+        s.worker = Some(Worker::at(&api, Arc::new(|| {})));
+        s.sync = Sync::Loading;
+        s.send(Job::Sync);
+    });
+    let id = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    let start = Instant::now();
+    while rt.state.current_doc().is_none() && start.elapsed() < Duration::from_secs(6) {
+        rt.frame(1. / 60.);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert_eq!(
+        rt.state.current.as_deref(),
+        Some(id),
+        "requests: {:?}",
+        log.lock().unwrap()
+    );
+    let doc = rt
+        .state
+        .current_doc()
+        .expect("the shared page never opened");
+    assert_eq!(doc.title, "Launch notes");
+    assert!(matches!(&doc.body, Body::Page { blocks, .. } if blocks.len() == 2));
+    settle(&mut rt);
+    assert!(rt.find("doc-loading").is_none());
+    assert!(rt.find("no-shared-pages").is_none());
+    assert_eq!(rt.state.tab_title(rt.state.tabs.active), "Launch notes");
+}
+
+#[test]
+fn a_failed_reload_during_a_background_sync_does_not_stay_opening() {
+    let (api, _) = routed(|_| {
+        (
+            503,
+            json!({ "object": "error", "status": 503, "code": "service_unavailable", "message": "Notion is unavailable." }),
+        )
+    });
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.clear_session();
+        s.worker = Some(Worker::at(&api, Arc::new(|| {})));
+        s.sync = Sync::Ready;
+        s.quiet_sync = true;
+        s.send(Job::Sync);
+        s.reload();
+    });
+    let start = Instant::now();
+    while rt.state.sync == Sync::Loading && start.elapsed() < Duration::from_secs(6) {
+        rt.frame(1. / 60.);
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert!(
+        matches!(rt.state.sync, Sync::Failed(_)),
+        "{:?}",
+        rt.state.sync
+    );
+    settle(&mut rt);
+    assert!(rt.find("doc-loading").is_none());
+    assert!(rt.find("retry").is_some());
 }
 
 #[path = "outbox.rs"]

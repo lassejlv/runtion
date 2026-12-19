@@ -949,7 +949,7 @@ fn tree_rows(s: &App, look: &Look, out: &mut Vec<El>) {
     let mut children: HashMap<Option<&str>, Vec<&crate::Item>> = HashMap::new();
     for item in &s.items {
         let parent = match &item.parent {
-            Parent::Database(_) => continue,
+            Parent::Database(db) if known.contains(db.as_str()) => continue,
             Parent::Page(id) if known.contains(id.as_str()) => Some(id.as_str()),
             _ => None,
         };
